@@ -89,12 +89,14 @@ class PointWeatherSheet extends ConsumerStatefulWidget {
     required this.label,
     required this.requestedAtUtc,
     this.locationAtUtc,
+    this.locationMeasuredAtUtc,
   });
 
   final LatLng point;
   final String label;
   final DateTime requestedAtUtc;
   final DateTime? locationAtUtc;
+  final DateTime? locationMeasuredAtUtc;
 
   @override
   ConsumerState<PointWeatherSheet> createState() => _PointWeatherSheetState();
@@ -126,8 +128,21 @@ class _PointWeatherSheetState extends ConsumerState<PointWeatherSheet> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
-    final providers = ref.watch(weatherProvidersProvider);
-    final enabled = settings.enabledProviderIds;
+    final providers = ref
+        .watch(weatherProvidersProvider)
+        .where(
+          (provider) =>
+              settings.enabledProviderIds.contains(provider.caps.providerId),
+        )
+        .toList();
+
+    final measured = widget.locationMeasuredAtUtc;
+    final read = widget.locationAtUtc;
+    final locationTime = measured != null
+        ? S.pointWxLocationMeasuredAt(_formatLocal(measured.toLocal()))
+        : read != null
+        ? S.pointWxLocationReadAt(_formatLocal(read.toLocal()))
+        : null;
 
     return SafeArea(
       top: false,
@@ -161,11 +176,9 @@ class _PointWeatherSheetState extends ConsumerState<PointWeatherSheet> {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-          if (widget.locationAtUtc != null)
+          if (locationTime != null)
             Text(
-              S.pointWxLocationReadAt(
-                _formatLocal(widget.locationAtUtc!.toLocal()),
-              ),
+              locationTime,
               style: TextStyle(
                 fontSize: 12,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -178,20 +191,17 @@ class _PointWeatherSheetState extends ConsumerState<PointWeatherSheet> {
           const SizedBox(height: 8),
           AirQualityCard(point: point, atUtc: requestedAtUtc),
           const SizedBox(height: 10),
+          if (providers.isEmpty)
+            const MissingValueText(label: S.pointWxNoSource),
           for (final provider in providers)
-            if (enabled.contains(provider.caps.providerId))
-              _PointSourceCard(
-                key: ValueKey((
-                  provider.caps.providerId,
-                  point,
-                  requestedAtUtc,
-                )),
-                providerId: provider.caps.providerId,
-                point: point,
-                label: label,
-                requestedAtUtc: requestedAtUtc,
-                settings: settings,
-              ),
+            _PointSourceCard(
+              key: ValueKey((provider.caps.providerId, point, requestedAtUtc)),
+              providerId: provider.caps.providerId,
+              point: point,
+              label: label,
+              requestedAtUtc: requestedAtUtc,
+              settings: settings,
+            ),
         ],
       ),
     );
@@ -318,7 +328,7 @@ class _PointSourceCardState extends ConsumerState<_PointSourceCard> {
             if (snapshot.hasError) {
               return ErrorCard(
                 title: S.pointWxSourceFailed(caps.displayName),
-                detail: snapshot.error.toString(),
+                detail: fetchErrorText(snapshot.error!),
                 onRetry: _retry,
               );
             }
@@ -331,6 +341,7 @@ class _PointSourceCardState extends ConsumerState<_PointSourceCard> {
                 children: [
                   SourceBadge(caps: caps),
                   const SizedBox(height: 8),
+                  WeatherCacheNotice(result: result, onRetry: _retry),
                   const MissingValueText(label: S.pointWxNoLocationData),
                 ],
               );
@@ -349,6 +360,9 @@ class _PointSourceCardState extends ConsumerState<_PointSourceCard> {
               );
             }
             final provenance = forecast.provenance;
+            final validLocal = nearest.validFromUtc.toLocal();
+            final hour = validLocal.hour.toString().padLeft(2, '0');
+            final minute = validLocal.minute.toString().padLeft(2, '0');
             final difference = nearest.validFromUtc
                 .difference(widget.requestedAtUtc)
                 .inMinutes
@@ -367,8 +381,8 @@ class _PointSourceCardState extends ConsumerState<_PointSourceCard> {
                 WeatherCacheNotice(result: result, onRetry: _retry),
                 const SizedBox(height: 8),
                 Text(
-                  '${S.pointWxValidTime(S.mapMonthDay(nearest.validFromUtc.toLocal().month, nearest.validFromUtc.toLocal().day))} '
-                  '${nearest.validFromUtc.toLocal().hour.toString().padLeft(2, '0')}:00'
+                  '${S.pointWxValidTime(S.mapMonthDay(validLocal.month, validLocal.day))} '
+                  '$hour:$minute'
                   '${difference == 0 ? '' : S.pointWxMinutesOff(difference)}',
                   style: const TextStyle(fontSize: 11),
                 ),

@@ -48,6 +48,8 @@ void main() {
     Widget screen, {
     bool dark = false,
     double scale = 2,
+    DateTime Function()? clock,
+    void Function()? onWeatherAccess,
   }) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
@@ -55,7 +57,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final offline = OfflineTripRepository(
       store: PreferencesOfflineTripStore(prefs),
-      weather: () => throw StateError('离线界面禁止访问天气服务'),
+      weather: () {
+        onWeatherAccess?.call();
+        throw StateError('离线界面禁止访问天气服务');
+      },
       now: () => now,
     );
     await tester.pumpWidget(
@@ -63,7 +68,7 @@ void main() {
         overrides: [
           prefsProvider.overrideWithValue(prefs),
           offlineRepositoryProvider.overrideWithValue(offline),
-          weatherNowProvider.overrideWithValue(() => now),
+          weatherNowProvider.overrideWithValue(clock ?? () => now),
           weatherRepositoryProvider.overrideWith(
             (_) => throw StateError('不能初始化天气仓库'),
           ),
@@ -114,6 +119,67 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  for (final hours in [24, 48, 72]) {
+    testWidgets('$hours 小时离线包跨结束边界后仍可回看', (tester) async {
+      final pack = await repository.download(
+        plan: offlinePlan(hours: hours),
+        providerId: source.caps.providerId,
+      );
+      var current = pack.plan.endUtc.subtract(const Duration(minutes: 1));
+      await pumpOffline(
+        tester,
+        OfflineTripScreen(id: pack.id),
+        scale: 1,
+        clock: () => current,
+      );
+      expect(find.text(S.offlineNeedsUpdate), findsOneWidget);
+      expect(find.text(S.offlineWindowEnded), findsNothing);
+
+      current = pack.plan.endUtc;
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(S.offlineNeedsUpdate), findsNothing);
+      expect(find.text(S.offlineWindowEnded), findsOneWidget);
+      await tester.scrollUntilVisible(find.text(S.offlineUpdate), 200);
+      final update = find.ancestor(
+        of: find.text(S.offlineUpdate),
+        matching: find.byType(OutlinedButton),
+      );
+      expect(tester.widget<OutlinedButton>(update).onPressed, isNull);
+      await tester.scrollUntilVisible(find.byTooltip('后一小时'), 200);
+      await tester.tap(find.byTooltip('后一小时'));
+      await tester.pumpAndSettle();
+      final hourPicker = find.byType(DropdownButton<int>);
+      expect(tester.widget<DropdownButton<int>>(hourPicker).value, 1);
+      await tester.scrollUntilVisible(
+        find.text(S.offlineViewProvenance).first,
+        200,
+      );
+      expect(find.text(S.offlineViewProvenance), findsWidgets);
+      expect(source.calls, 2);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('离线包到期后、轮询前点击更新不访问天气服务', (tester) async {
+    var current = trip.plan.endUtc.subtract(const Duration(minutes: 1));
+    var weatherAccesses = 0;
+    await pumpOffline(
+      tester,
+      OfflineTripScreen(id: trip.id),
+      scale: 1,
+      clock: () => current,
+      onWeatherAccess: () => weatherAccesses++,
+    );
+    await tester.scrollUntilVisible(find.text(S.offlineUpdate), 200);
+    current = trip.plan.endUtc;
+    await tester.tap(find.text(S.offlineUpdate));
+    await tester.pumpAndSettle();
+    expect(weatherAccesses, 0);
+    await tester.scrollUntilVisible(find.text(S.offlineWindowEnded), -200);
+    expect(find.text(S.offlineWindowEnded), findsOneWidget);
+  });
 
   testWidgets('独立列表读取正常包与损坏包，损坏项可见且不请求天气', (tester) async {
     await PreferencesOfflineTripStore(prefs).write('broken', 'broken');

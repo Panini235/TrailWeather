@@ -304,6 +304,9 @@ class _OfflineTripScreenState extends ConsumerState<OfflineTripScreen> {
   }
 
   Future<void> _update(OfflineTrip trip) async {
+    // The UTC hour can change before the next foreground clock tick.
+    _clock.check();
+    if (_updating || trip.windowEnded(_clock.value)) return;
     setState(() {
       _updating = true;
       _updateMessage = null;

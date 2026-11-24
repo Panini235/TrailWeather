@@ -1,4 +1,5 @@
-import 'dart:async' show Timer;
+import 'dart:async' show Timer, unawaited;
+import 'dart:math' show Random;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -20,6 +21,7 @@ import '../../data/routes/route_models.dart';
 import '../../data/routes/route_sampling.dart';
 import '../../data/settings/favorites_repository.dart';
 import '../../data/settings/settings_repository.dart';
+import '../../data/trips/multi_day_trip.dart';
 import '../../data/photos/route_photos.dart';
 import '../../data/weather/eta.dart';
 import '../../data/weather/departure_windows.dart';
@@ -361,6 +363,22 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
     return DateTime(_date.year, _date.month, _date.day, _hour).toUtc();
   }
 
+  void _planMultiDay() {
+    try {
+      final plan = MultiDayTripPlan(
+        id: '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}',
+        route: _base,
+        departureUtc: _tripStartUtc(),
+        reversed: _reversed,
+        pace: _pace,
+      );
+      unawaited(context.push<void>('/trips/plans/new', extra: plan));
+    } on ArgumentError {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text(S.multiDayInvalidRoute)));
+    }
+  }
+
   DateTime _tripStartUtc() => DateTime(
     _date.year,
     _date.month,
@@ -394,6 +412,8 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
     final bundleAsync = ref.watch(
       detailWeatherProvider(DetailFetchKey(nodes: nodes, query: query)),
     );
+    // 全天在线查询用于降水汇总；离线包从实际选中的计划小时开始。
+    final offlineStartUtc = utcHour(query.fixedUtc);
 
     final rows = buildNodeRows(
       nodes: nodes,
@@ -452,6 +472,11 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
             ),
           ),
           IconButton(
+            icon: const Icon(Icons.calendar_month_outlined),
+            tooltip: S.multiDayCreate,
+            onPressed: _planMultiDay,
+          ),
+          IconButton(
             icon: const Icon(Icons.download_for_offline_outlined),
             tooltip: S.detailDownloadOffline,
             onPressed: () => context.push(
@@ -468,8 +493,8 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
                   reversed: _reversed,
                   selectedTimeUtc: query.fixedUtc,
                   pace: _pace,
-                  startUtc: utcHour(startUtc),
-                  endUtc: utcHour(startUtc).add(const Duration(hours: 72)),
+                  startUtc: offlineStartUtc,
+                  endUtc: offlineStartUtc.add(const Duration(hours: 72)),
                 ),
               ),
             ),

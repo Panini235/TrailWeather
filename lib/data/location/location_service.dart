@@ -26,10 +26,17 @@ class LocationFailure implements Exception {
 /// 一次定位结果。[isLastKnown] 为 true 表示新位置未取到，退回系统缓存的
 /// 上次已知位置——它可能不是用户此刻所在位置，UI 必须如实标注。
 class LocationFix {
-  const LocationFix(this.point, {this.isLastKnown = false});
+  const LocationFix(
+    this.point, {
+    this.isLastKnown = false,
+    this.measuredAtUtc,
+    this.horizontalAccuracyM,
+  });
 
   final LatLng point;
   final bool isLastKnown;
+  final DateTime? measuredAtUtc;
+  final double? horizontalAccuracyM;
 }
 
 /// 设备定位边界。抽象层避免 UI 直接依赖静态插件 API，并允许组件测试覆盖
@@ -56,7 +63,7 @@ abstract interface class GeolocatorBackend {
   Future<LocationPermission> checkPermission();
   Future<LocationPermission> requestPermission();
   Future<LatLng?> lastKnown();
-  Future<LatLng> fresh();
+  Future<LocationFix> fresh();
 }
 
 /// 平台定位参数（纯函数，可测）。
@@ -110,14 +117,19 @@ class PluginGeolocatorBackend implements GeolocatorBackend {
   }
 
   @override
-  Future<LatLng> fresh() async {
+  Future<LocationFix> fresh() async {
     final position = await Geolocator.getCurrentPosition(
       locationSettings: locationSettingsFor(
         defaultTargetPlatform,
         isWeb: kIsWeb,
       ),
     );
-    return LatLng(position.latitude, position.longitude);
+    final accuracy = position.accuracy;
+    return LocationFix(
+      LatLng(position.latitude, position.longitude),
+      measuredAtUtc: position.timestamp.toUtc(),
+      horizontalAccuracyM: accuracy.isFinite && accuracy > 0 ? accuracy : null,
+    );
   }
 }
 
@@ -173,15 +185,15 @@ class GeolocatorLocationService implements LocationService {
     if (last != null) onLastKnown?.call(last);
 
     try {
-      final point = await backend.fresh();
-      if (!_isValid(point)) {
+      final fix = await backend.fresh();
+      if (!_isValid(fix.point)) {
         if (last != null) return LocationFix(last, isLastKnown: true);
         throw const LocationFailure(
           LocationFailureKind.unavailable,
           '设备返回了无效坐标，请稍后重试。',
         );
       }
-      return LocationFix(point);
+      return fix;
     } on LocationFailure {
       rethrow;
     } on TimeoutException {

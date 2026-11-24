@@ -528,6 +528,11 @@ abstract final class S {
   static String departureCellTooltip(String label, String finish) =>
       '$label · 约 $finish 到达';
   static const departureEvidenceTitle = '出发依据';
+  static const departureRidgeTitle = '预计到达时的山脊天气';
+  static const departureRidgeNote =
+      '仅预览各节点预计到达小时的预报；灰色表示数据不足或不可用。图中沿用线路详情的天气提示，不代表整段经过时窗的出发阈值判定。';
+  static const departureRidgeNoHint = '未触发线路详情提示';
+  static String departureRidgeNodeHint(String hint) => '到达小时天气：$hint';
   static String departureEvidenceTimes(String start, String finish) =>
       '出发 $start\n预计到达 $finish（估算；设备时区）';
   static String departureEvidenceSource(String providerId, String stamp) =>
@@ -594,6 +599,43 @@ abstract final class S {
   static String tripsDeleteTitle(String name) => '删除“$name”？';
   static const tripsOfflineTitle = '离线行程包';
   static const tripsOfflineSubtitle = '查看已保存的线路与预报';
+  static const multiDayTitle = '多日行程计划';
+  static const multiDayCreate = '规划多日行程';
+  static const multiDaySave = '保存行程计划';
+  static const multiDayEmpty = '还没有计划。打开线路详情，选择「规划多日行程」。';
+  static const multiDayInvalidRoute = '多日计划需要一条连续且有长度的线路。';
+  static const multiDayInvalidTime = '出发时间不能早于最早预计到达营地的时间，请核对这一段和后续段。';
+  static const multiDayLoadFailed = '无法读取这份行程计划。';
+  static const multiDayWriteFailed = '未能保存更改，请重试。';
+  static const multiDayMissing = '未找到这份行程计划。';
+  static const multiDayUnknownTime = '未设置出发时间，不估算到达时间';
+  static const multiDayTimeNote = '分段依据线路上的营地。时间按设备时区显示，预计到达并非实时导航。';
+  static const multiDayClearTime = '清除出发时间';
+  static const multiDayLocate = '更新位置';
+  static const multiDayWeather = '查看定位点天气';
+  static const multiDayWeatherTitle = '定位点天气';
+  static const multiDayActiveLeg = '当前行走路段';
+  static const multiDayLegChanged = '已切换路段，请更新位置。';
+  static const multiDayProgressUnavailable =
+      '无法可靠匹配所选路段，无法估算进度和到达时间。请确认当前行走路段；仍可查看附近网格预报。';
+  static String multiDayProgressArrival(String time) => '按配速估算本段到达 $time';
+  static String multiDayProgress(String walked, String remaining) =>
+      '估算已走 $walked · 剩余 $remaining（非导航）';
+  static const multiDayLocationNote = '仅在点击时定位。进度和到达时间是该次定位的估算；位置过期后需重新定位。';
+  static const multiDayCachedFix = '仅取得上次已知位置，不代表当前所在位置。请重新更新位置。';
+  static const multiDayNoFix = '这次未取得位置，请检查定位权限或重试。';
+  static const multiDayOpenSettingsFailed = '无法打开设置，请手动检查系统定位和应用权限。';
+  static const multiDayOldFix = '位置测量时间过久，请重新定位。';
+  static const multiDayMissingFixTime = '设备未提供位置测量时间，请重新定位。';
+  static const multiDayFutureFix = '位置测量时间超前，请检查设备时间后重新定位。';
+  static const multiDayCoarseFix = '定位精度不足，无法估算进度和到达时间；仍可查看附近网格预报。';
+  static String multiDayFixMeasured(String time) => '位置测量于 $time';
+  static String multiDayPace(String speed) => '计划平路配速 $speed km/h';
+  static String multiDayLeg(int number) => '第 $number 段';
+  static String multiDayCamp(String camp) => '到营地：$camp';
+  static const multiDayFinish = '到线路终点';
+  static String multiDayDepart(String time) => '出发 $time';
+  static String multiDayArrive(String time) => '预计到达 $time';
   // 启动失败页
   static String startupDiagnostics(String version, String error) =>
       '版本：$version\n错误：$error';
@@ -631,10 +673,13 @@ abstract final class S {
       'WGS-84 $lat, $lon · 查询时刻 $time';
   static String pointWxLocationReadAt(String time) =>
       '位置读取于 $time · 天气按该坐标查询，移动后请重新定位';
+  static String pointWxLocationMeasuredAt(String time) =>
+      '位置测量于 $time · 刷新天气不会重新定位；移动后请回行程页重新定位';
   static const pointWxGridNote =
       '这里展示的是所选坐标附近的网格预报，不是该点实测。'
       '各来源独立显示，返回坐标、网格颗粒度和缺失项以来源说明为准。';
   static String pointWxSourceFailed(String source) => '$source 请求失败';
+  static const pointWxNoSource = '未启用可用的天气来源，请在设置中启用。';
   static const pointWxNoLocationData = '该来源未返回此位置数据';
   static const pointWxNoPeriodData = '该来源未返回当前时段数据';
   static String pointWxValidTime(String time) => '有效时次 $time';

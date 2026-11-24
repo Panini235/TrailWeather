@@ -117,6 +117,14 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
         children: [
           Card(
             child: ListTile(
+              leading: const Icon(Icons.calendar_month_outlined),
+              title: const Text(S.multiDayTitle),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/trips/plans'),
+            ),
+          ),
+          Card(
+            child: ListTile(
               leading: const Icon(Icons.offline_pin_outlined),
               title: const Text(S.tripsOfflineTitle),
               subtitle: const Text(S.tripsOfflineSubtitle),

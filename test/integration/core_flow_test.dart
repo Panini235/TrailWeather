@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:trailweather/app.dart';
 import 'package:trailweather/data/app_providers.dart';
 import 'package:trailweather/data/location/location_service.dart';
 import 'package:trailweather/data/routes/route_models.dart';
@@ -18,6 +19,9 @@ import 'package:trailweather/ui/strings.dart';
 
 /// 集成假来源：返回固定但结构完整的逐时数据（不联网）。
 class IntegrationFakeProvider extends WeatherProvider {
+  IntegrationFakeProvider({this.nowUtc});
+
+  final DateTime? nowUtc;
   @override
   ProviderCapabilities get caps => ProviderCapabilities(
     providerId: 'fake:integration',
@@ -56,7 +60,7 @@ class IntegrationFakeProvider extends WeatherProvider {
     required DateTime endUtc,
     CancelToken? cancelToken,
   }) async {
-    final now = DateTime.now().toUtc();
+    final now = nowUtc ?? DateTime.now().toUtc();
     final start = DateTime.utc(
       now.year,
       now.month,
@@ -110,20 +114,22 @@ class IntegrationFakeProvider extends WeatherProvider {
   }
 }
 
-HikingRoute _demoRoute() => HikingRoute(
-  id: 'demo-int',
-  name: '集成测试线路',
-  origin: RouteOrigin.demo,
-  segments: [
-    [
-      for (var i = 0; i < 40; i++)
-        LatLng(39.99 + i * 0.001, 116.18 + i * 0.001),
-    ],
-  ],
-  elevationsM: [for (var i = 0; i < 40; i++) i * 20.0],
-  sourceName: '集成测试',
-  isDemo: true,
-);
+HikingRoute _demoRoute({List<RouteWaypoint> waypoints = const []}) =>
+    HikingRoute(
+      id: 'demo-int',
+      name: '集成测试线路',
+      origin: RouteOrigin.demo,
+      segments: [
+        [
+          for (var i = 0; i < 40; i++)
+            LatLng(39.99 + i * 0.001, 116.18 + i * 0.001),
+        ],
+      ],
+      elevationsM: [for (var i = 0; i < 40; i++) i * 20.0],
+      sourceName: '集成测试',
+      isDemo: true,
+      waypoints: waypoints,
+    );
 
 class _DeniedLocationService implements LocationService {
   @override
@@ -135,6 +141,39 @@ class _DeniedLocationService implements LocationService {
 
   @override
   Future<bool> openSettings(LocationFailureKind kind) async => false;
+}
+
+class _TripLocationService implements LocationService {
+  _TripLocationService(this.measuredAtUtc);
+
+  DateTime? measuredAtUtc;
+  double horizontalAccuracyM = 12;
+  bool isLastKnown = false;
+  LocationFailure? failure;
+  LocationFailureKind? openedSettingsFor;
+  bool canOpenSettings = true;
+  int requests = 0;
+
+  @override
+  Future<LocationFix> currentPosition({
+    void Function(LatLng)? onLastKnown,
+    bool requestPermission = true,
+  }) async {
+    requests++;
+    if (failure case final error?) throw error;
+    return LocationFix(
+      const LatLng(40.0, 116.19),
+      isLastKnown: isLastKnown,
+      measuredAtUtc: measuredAtUtc,
+      horizontalAccuracyM: horizontalAccuracyM,
+    );
+  }
+
+  @override
+  Future<bool> openSettings(LocationFailureKind kind) async {
+    openedSettingsFor = kind;
+    return canOpenSettings;
+  }
 }
 
 Future<SharedPreferences> _mockPrefs() async {
@@ -173,6 +212,240 @@ class _AppShell extends StatelessWidget {
 }
 
 void main() {
+  testWidgets('从线路保存多日行程，重启后从我的行程打开', (tester) async {
+    final prefs = await _mockPrefs();
+    await prefs.setString(
+      'settings.v1',
+      '{"hasCompletedOnboarding":true,'
+          '"enabledProviderIds":["fake:integration"],'
+          '"privacyAcceptedVersion":${AppSettings.privacyNoticeVersion}}',
+    );
+    final route = _demoRoute(
+      waypoints: const [
+        RouteWaypoint(
+          name: '山脊营地',
+          point: LatLng(40.01, 116.20),
+          type: WaypointType.camp,
+        ),
+        RouteWaypoint(
+          name: '林间营地',
+          point: LatLng(40.02, 116.21),
+          type: WaypointType.camp,
+        ),
+      ],
+    );
+    final now = DateTime.utc(2026, 11, 24, 6);
+    var clock = now;
+    final location = _TripLocationService(now);
+    Future<void> start({required bool showExample}) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            prefsProvider.overrideWithValue(prefs),
+            locationServiceProvider.overrideWithValue(location),
+            weatherNowProvider.overrideWithValue(() => clock),
+            sampleRoutesProvider.overrideWith(
+              (_) async => showExample ? [route] : [],
+            ),
+            weatherProvidersProvider.overrideWithValue([
+              IntegrationFakeProvider(nowUtc: now),
+            ]),
+          ],
+          child: const TrailWeatherApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await start(showExample: true);
+    await tester.scrollUntilVisible(find.text(route.name), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(route.name));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('规划多日行程'));
+    await tester.pumpAndSettle();
+    expect(find.text('到营地：山脊营地'), findsOneWidget);
+    final unscheduled = find.text('未设置出发时间，不估算到达时间');
+    expect(unscheduled, findsNWidgets(2));
+    final thirdLeg = find.text('第 3 段');
+    await tester.ensureVisible(thirdLeg);
+    await tester.tap(thirdLeg);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    final departureLabel = find.textContaining(RegExp(r'^出发 \d'));
+    expect(departureLabel, findsNWidgets(2));
+    final thirdDeparture = tester.widget<Text>(departureLabel.last).data!;
+    expect(unscheduled, findsOneWidget);
+    await tester.ensureVisible(find.text('保存行程计划'));
+    await tester.tap(find.text('保存行程计划'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await prefs.reload();
+    await start(showExample: false);
+    await tester.tap(find.text('多日行程计划'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(route.name));
+    await tester.pumpAndSettle();
+    expect(find.text('到营地：山脊营地'), findsOneWidget);
+    expect(find.text(thirdDeparture), findsOneWidget);
+    expect(unscheduled, findsOneWidget);
+    expect(find.textContaining(RegExp(r'^预计到达 \d')), findsNWidgets(2));
+
+    final locate = find.text('更新位置');
+    await tester.scrollUntilVisible(locate, 150);
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    final progress = find.text('估算已走 1.4 km · 剩余 1.4 km（非导航）');
+    await tester.scrollUntilVisible(progress, 150);
+    expect(progress, findsOneWidget);
+    final arrival = find.textContaining('按配速估算本段到达');
+    final weather = find.text('查看定位点天气');
+    expect(arrival, findsOneWidget);
+    expect(weather, findsOneWidget);
+    expect(find.text('定位点天气'), findsNothing);
+    await tester.ensureVisible(weather);
+    await tester.pumpAndSettle();
+    await tester.tap(weather);
+    await tester.pumpAndSettle();
+    final weatherTitle = find.text('定位点天气');
+    expect(weatherTitle, findsOneWidget);
+    expect(find.textContaining('WGS-84 40.00000, 116.19000'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^位置测量于 .*刷新天气不会重新定位')), findsOneWidget);
+    expect(find.textContaining('位置读取于'), findsNothing);
+    // 06:00 UTC is 11:45 in Kathmandu and 14:00 in Shanghai.
+    final validLocal = now.toLocal();
+    final hour = validLocal.hour.toString().padLeft(2, '0');
+    final minute = validLocal.minute.toString().padLeft(2, '0');
+    expect(
+      find.text('有效时次 ${validLocal.month}月${validLocal.day}日 $hour:$minute'),
+      findsOneWidget,
+    );
+    Navigator.of(tester.element(weatherTitle)).pop();
+    await tester.pumpAndSettle();
+
+    const elapsed = Duration(minutes: 2);
+    clock = now.add(elapsed);
+    await tester.pump(elapsed);
+    expect(progress, findsOneWidget);
+
+    clock = clock.add(const Duration(milliseconds: 1));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(progress, findsNothing);
+    expect(arrival, findsNothing);
+    expect(weather, findsNothing);
+    expect(find.textContaining('位置测量时间过久'), findsOneWidget);
+
+    location.measuredAtUtc = clock.add(const Duration(seconds: 6));
+    await tester.ensureVisible(locate);
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('请检查设备时间'), findsOneWidget);
+    expect(weather, findsNothing);
+
+    location.measuredAtUtc = null;
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('设备未提供位置测量时间'), findsOneWidget);
+    expect(find.textContaining('请检查设备时间'), findsNothing);
+    expect(progress, findsNothing);
+    expect(arrival, findsNothing);
+    expect(weather, findsNothing);
+
+    location.measuredAtUtc = clock;
+    location.horizontalAccuracyM = 51;
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('仍可查看附近网格预报'), findsOneWidget);
+    expect(find.textContaining('估算已走'), findsNothing);
+    expect(arrival, findsNothing);
+    await tester.scrollUntilVisible(weather, 150);
+    await tester.tap(weather);
+    await tester.pumpAndSettle();
+    expect(weatherTitle, findsOneWidget);
+    expect(find.textContaining('WGS-84 40.00000, 116.19000'), findsOneWidget);
+    Navigator.of(tester.element(weatherTitle)).pop();
+    await tester.pumpAndSettle();
+
+    location.isLastKnown = true;
+    location.horizontalAccuracyM = 12;
+    await tester.ensureVisible(locate);
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('请重新更新位置'), findsOneWidget);
+    expect(find.textContaining('估算已走'), findsNothing);
+    expect(arrival, findsNothing);
+    expect(weather, findsNothing);
+
+    location.isLastKnown = false;
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(progress, 100);
+    expect(progress, findsOneWidget);
+    expect(arrival, findsOneWidget);
+    expect(weather, findsOneWidget);
+
+    final firstLegSelection = find.text('当前行走路段：第 1 段');
+    final nextLegSelection = find.text('当前行走路段：第 2 段');
+    await tester.ensureVisible(firstLegSelection);
+    await tester.tap(firstLegSelection);
+    await tester.pumpAndSettle();
+    await tester.tap(nextLegSelection.last);
+    await tester.pumpAndSettle();
+    expect(nextLegSelection, findsOneWidget);
+    expect(find.textContaining('已切换路段，请更新位置'), findsOneWidget);
+    expect(find.textContaining('估算已走'), findsNothing);
+    expect(arrival, findsNothing);
+    expect(weather, findsNothing);
+
+    // The new fix still falls on the first leg, not the selected second leg.
+    await tester.ensureVisible(locate);
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    final unmatched = find.textContaining('无法可靠匹配所选路段');
+    await tester.scrollUntilVisible(unmatched, 100);
+    expect(find.textContaining('请确认当前行走路段'), findsOneWidget);
+    expect(find.textContaining('估算已走'), findsNothing);
+    expect(arrival, findsNothing);
+    await tester.scrollUntilVisible(weather, 100);
+    expect(weather, findsOneWidget);
+
+    location.failure = const LocationFailure(
+      LocationFailureKind.serviceDisabled,
+      '系统定位服务未开启，请开启后重试。',
+    );
+    await tester.ensureVisible(locate);
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    expect(weather, findsNothing);
+    final settings = find.text('打开设置');
+    await tester.scrollUntilVisible(settings, 100);
+    final requestsBeforeSettings = location.requests;
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(location.openedSettingsFor, LocationFailureKind.serviceDisabled);
+    expect(location.requests, requestsBeforeSettings);
+
+    location.failure = const LocationFailure(
+      LocationFailureKind.deniedForever,
+      '定位权限已被永久拒绝，请在系统设置中允许后重试。',
+    );
+    location.canOpenSettings = false;
+    await tester.ensureVisible(locate);
+    await tester.tap(locate);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(settings, 100);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(location.openedSettingsFor, LocationFailureKind.deniedForever);
+    expect(location.requests, requestsBeforeSettings + 1);
+    expect(find.text('无法打开设置，请手动检查系统定位和应用权限。'), findsOneWidget);
+  });
+
   testWidgets('核心闭环：地图 → 线路列表 → 详情 → 天气节点 → 行程模式 → 收藏 → 重启恢复', (tester) async {
     final prefs = await _mockPrefs();
     await _pumpApp(tester, prefs);

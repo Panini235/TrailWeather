@@ -44,10 +44,10 @@ class _FakeBackend implements GeolocatorBackend {
   }
 
   @override
-  Future<LatLng> fresh() async {
+  Future<LocationFix> fresh() async {
     calls.add('fresh');
     if (freshError != null) throw freshError!;
-    return freshResult!;
+    return LocationFix(freshResult!);
   }
 }
 

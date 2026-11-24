@@ -118,8 +118,19 @@ void main() {
   testWidgets('十五格合并请求，调整阈值本地重算，点击依据并应用时刻', (tester) async {
     final (fake, container, selected) = await pumpDeparture(tester);
     expect(fake.calls, 1);
-    expect(fake.requestedStart, DateTime(2026, 10, 17, 7).toUtc());
-    expect(fake.requestedEnd, DateTime(2026, 10, 19, 18).toUtc());
+    final firstDeparture = DateTime(2026, 10, 17, 7).toUtc();
+    final finalBoundary = DateTime(2026, 10, 19, 18).toUtc();
+    final start = fake.requestedStart!;
+    final end = fake.requestedEnd!;
+    expect(start.minute, 0);
+    expect(start.isAfter(firstDeparture), isFalse);
+    expect(
+      firstDeparture.isBefore(start.add(const Duration(hours: 1))),
+      isTrue,
+    );
+    expect(end.minute, 0);
+    expect(end.isAfter(finalBoundary), isFalse);
+    expect(finalBoundary.isBefore(end.add(const Duration(hours: 1))), isTrue);
     final newSettings = container
         .read(settingsProvider)
         .copyWith(
@@ -148,10 +159,17 @@ void main() {
     );
     await tester.tap(firstDepartureCell());
     await tester.pumpAndSettle();
-    expect(find.text('出发依据'), findsOneWidget);
+    expect(find.text('演示 · 出发依据'), findsOneWidget);
     expect(find.textContaining('最大阵风'), findsOneWidget);
     expect(find.textContaining('fixture-model'), findsWidgets);
-    await tester.tap(find.text('用这个时间查看行程'));
+    final apply = find.text('用这个时间查看行程');
+    final arrivalHint = find.text('到达小时天气：未触发线路详情提示');
+    await tester.scrollUntilVisible(arrivalHint, 200);
+    expect(arrivalHint, findsWidgets);
+    expect(fake.calls, 1);
+    await tester.scrollUntilVisible(apply.hitTestable(), -200);
+    await tester.pumpAndSettle();
+    await tester.tap(apply.hitTestable());
     await tester.pumpAndSettle();
     expect(selected.value!.startUtc, DateTime(2026, 10, 17, 7).toUtc());
     expect(selected.value!.providerId, fake.caps.providerId);
@@ -180,6 +198,10 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(firstDepartureCell());
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final ridgeTitle = find.text('预计到达时的山脊天气');
+      await tester.scrollUntilVisible(ridgeTitle, 200);
+      expect(ridgeTitle, findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('departure-node-0')),

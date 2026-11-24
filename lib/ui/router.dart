@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../data/trips/multi_day_trip.dart';
 import 'detail/route_detail_screen.dart';
 import 'departure/departure_screen.dart';
 import 'import/import_screen.dart';
@@ -13,6 +14,7 @@ import 'privacy/privacy_screen.dart';
 import 'settings/settings_screen.dart';
 import 'strings.dart';
 import 'trips/trips_screen.dart';
+import 'trips/multi_day_trip_screen.dart';
 
 /// 路由表（docs/redesign-v2.md）。
 ///
@@ -62,6 +64,22 @@ GoRouter buildRouter() => GoRouter(
       redirect: (context, state) => state.extra is DepartureArgs ? null : '/',
       builder: (context, state) =>
           DepartureScreen(args: state.extra! as DepartureArgs),
+    ),
+    GoRoute(
+      path: '/trips/plans',
+      builder: (context, state) => const MultiDayTripsScreen(),
+    ),
+    GoRoute(
+      path: '/trips/plans/new',
+      redirect: (context, state) =>
+          state.extra is MultiDayTripPlan ? null : '/trips/plans',
+      builder: (context, state) =>
+          MultiDayTripScreen(draft: state.extra! as MultiDayTripPlan),
+    ),
+    GoRoute(
+      path: '/trips/plans/:id',
+      builder: (context, state) =>
+          MultiDayTripScreen(id: state.pathParameters['id']),
     ),
     GoRoute(
       path: '/offline',

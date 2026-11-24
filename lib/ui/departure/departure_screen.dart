@@ -9,8 +9,11 @@ import '../../data/settings/settings_repository.dart';
 import '../../data/weather/departure_provider.dart';
 import '../../data/weather/departure_windows.dart';
 import '../../data/weather/eta.dart';
+import '../../data/weather/node_wx_class.dart';
 import '../../data/weather/weather_models.dart';
 import '../../data/weather/weather_repository.dart';
+import '../detail/detail_state.dart';
+import '../detail/ridge_band.dart';
 import '../weather_refresh_clock.dart';
 import '../share/share_cards.dart';
 import '../share/share_image.dart';
@@ -692,8 +695,27 @@ class _DepartureEvidence extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final a = assessment;
     final past = a.startUtc.isBefore(ref.read(weatherNowProvider)());
+    final points = [
+      for (var i = 0; i < args.nodes.length; i++) departurePoint(a.bundle, i),
+    ];
+    final rows = [
+      for (final (i, node) in args.nodes.indexed)
+        NodeWxRow(
+          node: node,
+          validUtc: a.etasUtc[i],
+          point: points[i],
+          sharedWithPrev:
+              i > 0 && points[i] != null && identical(points[i], points[i - 1]),
+        ),
+    ];
     return Scaffold(
-      appBar: AppBar(title: const Text(S.departureEvidenceTitle)),
+      appBar: AppBar(
+        title: Text(
+          args.route.isDemo
+              ? '${S.departureDemoPrefix}${S.departureEvidenceTitle}'
+              : S.departureEvidenceTitle,
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -776,19 +798,31 @@ class _DepartureEvidence extends ConsumerWidget {
           if (a.bundle.sharedGridNote != null) Text(a.bundle.sharedGridNote!),
           const SizedBox(height: 12),
           const Text(
+            S.departureRidgeTitle,
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          const Text(S.departureRidgeNote),
+          RidgeBandGraphic(route: args.route, rows: rows),
+          const SizedBox(height: 12),
+          const Text(
             S.departureNodesTitle,
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
           if (a.bundle.result.providerId.startsWith('open-meteo:'))
             const Text(S.departureOpenMeteoNote),
-          for (var i = 0; i < args.nodes.length; i++)
+          for (final (i, row) in rows.indexed)
             ExpansionTile(
               key: ValueKey('departure-node-$i'),
-              title: Text(args.nodes[i].describe()),
-              subtitle: Text(S.departureNodeEta(_stamp(a.etasUtc[i]))),
+              title: Text(row.node.describe()),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(S.departureNodeEta(_stamp(row.validUtc))),
+                  Text(_arrivalHint(row)),
+                ],
+              ),
               children: [
-                if (departurePoint(a.bundle, i) case final p?)
-                  _provenance(p.provenance),
+                if (row.point case final p?) _provenance(p.provenance),
                 for (final s in a.samples.where((s) => s.nodeIndex == i))
                   ListTile(
                     title: Text(
@@ -810,6 +844,13 @@ class _DepartureEvidence extends ConsumerWidget {
           const Text(S.departureFootnote),
         ],
       ),
+    );
+  }
+
+  String _arrivalHint(NodeWxRow row) {
+    final weather = classifyNodeWx(row.wx);
+    return S.departureRidgeNodeHint(
+      weather == NodeWxClass.calm ? S.departureRidgeNoHint : weather.label,
     );
   }
 

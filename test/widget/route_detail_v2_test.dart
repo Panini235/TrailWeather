@@ -4,6 +4,8 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:trailweather/data/weather/weather_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:trailweather/ui/offline/offline_screens.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trailweather/data/app_providers.dart';
@@ -36,6 +38,7 @@ Future<ProviderContainer> _pump(
   double width = 900,
   Map<String, Object> initialPrefs = const {},
   HikingRoute? route,
+  Widget Function(Widget detail)? appBuilder,
 }) async {
   tester.view.physicalSize = Size(width, 2400);
   tester.view.devicePixelRatio = 1.0;
@@ -52,10 +55,8 @@ Future<ProviderContainer> _pump(
               : IntegrationFakeProvider(),
         ]),
       ],
-      child: MaterialApp(
-        home: RouteDetailScreen(
-          args: RouteDetailArgs(route: route ?? _route()),
-        ),
+      child: (appBuilder ?? (detail) => MaterialApp(home: detail))(
+        RouteDetailScreen(args: RouteDetailArgs(route: route ?? _route())),
       ),
     ),
   );
@@ -105,6 +106,46 @@ class _MissingTemperatureProvider extends IntegrationFakeProvider {
 }
 
 void main() {
+  testWidgets('固定时刻的离线包从选中小时开始，而非当天午夜', (tester) async {
+    OfflineDownloadArgs? download;
+    await _pump(
+      tester,
+      appBuilder: (detail) {
+        final router = GoRouter(
+          routes: [
+            GoRoute(path: '/', builder: (_, _) => detail),
+            GoRoute(
+              path: '/offline/new',
+              builder: (_, state) {
+                download = state.extra as OfflineDownloadArgs;
+                return const Scaffold();
+              },
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        return MaterialApp.router(routerConfig: router);
+      },
+    );
+    await tester.tap(find.byTooltip(RegExp(S.detailTimeAndPace)));
+    await tester.pumpAndSettle();
+    tester.widget<Slider>(find.byType(Slider).first).onChangeEnd!(15);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(S.detailDownloadOffline));
+    await tester.pumpAndSettle();
+    final plan = download!.plan;
+    expect(plan.selectedTimeUtc.toLocal().hour, 15);
+    expect(plan.startUtc.minute, 0);
+    expect(plan.startUtc.isAfter(plan.selectedTimeUtc), isFalse);
+    expect(
+      plan.selectedTimeUtc.isBefore(
+        plan.startUtc.add(const Duration(hours: 1)),
+      ),
+      isTrue,
+    );
+    expect(plan.endUtc.difference(plan.startUtc), const Duration(hours: 72));
+  });
+
   testWidgets('移动端天气摘要先于地图；缺气温不显示成零度', (tester) async {
     await _pump(tester, missingTemperature: true, width: 390);
     expect(find.text('${S.notProvided} / ${S.notProvided}'), findsOneWidget);

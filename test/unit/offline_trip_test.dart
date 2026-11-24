@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart' show getCrc32;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trailweather/core/cache_store.dart';
@@ -109,6 +110,43 @@ void main() {
       expect((await restarted.list()).single.id, trip.id);
     });
   }
+
+  test('升级后冷启动仍可读取没有 nearby 字段的旧 v1 离线包', () async {
+    final trip = await download(hours: 24);
+    final encoded =
+        jsonDecode((await store.read(trip.id))!) as Map<String, dynamic>;
+    final data =
+        jsonDecode(encoded['payload'] as String) as Map<String, dynamic>;
+    final plan = data['plan'] as Map<String, dynamic>;
+    for (final node in (plan['nodes'] as List).cast<Map<String, dynamic>>()) {
+      node.remove('nearby');
+    }
+    final payload = jsonEncode(data);
+    final bytes = utf8.encode(payload);
+    await store.write(
+      trip.id,
+      jsonEncode({
+        ...encoded,
+        'payload': payload,
+        'bytes': bytes.length,
+        'crc32': getCrc32(bytes),
+      }),
+    );
+    final restarted = OfflineTripRepository(
+      store: FileOfflineTripStore(directory: dir),
+      weather: () => throw StateError('升级后冷启动不得联网'),
+      now: () => trip.plan.endUtc,
+    );
+    final restored = (await restarted.load(trip.id))!;
+    expect(restored.plan.route.name, trip.plan.route.name);
+    expect(restored.plan.nodeTimesUtc, trip.plan.nodeTimesUtc);
+    expect(
+      restored.hourFor(0, trip.plan.startUtc)?.values[WxVar.temperature],
+      12,
+    );
+    expect(restored.coverage.complete, isTrue);
+    expect(source.calls, 1);
+  });
 
   test('旧包缺最后一条累计记录：最后一小时保留气温，核心指标覆盖不足', () async {
     source.extraHours = 0;

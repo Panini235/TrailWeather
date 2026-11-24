@@ -114,7 +114,7 @@ void main() {
     expect(c.timeIndex, c.frameCount - 1);
   });
 
-  testWidgets('暂停或松开时间轴：回到最近的整点，标签只显示整点', (tester) async {
+  testWidgets('暂停或松开时间轴：吸附到最近的真实帧，标签显示该帧的当地时刻', (tester) async {
     final c = _controller();
     addTearDown(c.dispose);
     c.toggle();
@@ -133,8 +133,10 @@ void main() {
 
     c.scrub(1.4);
     await tester.pump();
-    final hour = c.grid!.timesUtc[1].toLocal().hour.toString().padLeft(2, '0');
-    expect(find.textContaining('$hour:00'), findsOneWidget);
+    final localFrameTime = c.grid!.timesUtc[1].toLocal();
+    final hour = localFrameTime.hour.toString().padLeft(2, '0');
+    final minute = localFrameTime.minute.toString().padLeft(2, '0');
+    expect(find.textContaining('$hour:$minute'), findsOneWidget);
     c.settle();
     await tester.pumpAndSettle();
     expect(c.timeline.value, 1);
