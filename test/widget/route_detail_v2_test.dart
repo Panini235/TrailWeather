@@ -486,9 +486,25 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(S.modeTrip));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text(S.reverseRoute), 250);
-    await tester.ensureVisible(find.text(S.reverseRoute));
-    await tester.pumpAndSettle();
+
+    Future<void> scrollTo(Finder target) async {
+      final ctrl = tester
+          .widget<ListView>(find.byType(ListView).first)
+          .controller!;
+      for (var i = 0; i < 30 && target.evaluate().isEmpty; i++) {
+        final next = (ctrl.offset + 250).clamp(
+          0.0,
+          ctrl.position.maxScrollExtent,
+        );
+        if (next == ctrl.offset) break;
+        ctrl.jumpTo(next);
+        await tester.pump();
+      }
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+    }
+
+    await scrollTo(find.text(S.reverseRoute));
     await tester.tap(find.text(S.reverseRoute));
     await tester.pumpAndSettle();
 
@@ -498,9 +514,7 @@ void main() {
     expect(savedPlan.reversed, isTrue);
 
     // 打开节点详情，验证大字号 KeyWeatherValues 无溢出。
-    await tester.scrollUntilVisible(_tileTitle('起点 · '), 300);
-    await tester.ensureVisible(_tileTitle('起点 · '));
-    await tester.pumpAndSettle();
+    await scrollTo(_tileTitle('起点 · '));
     await tester.tap(_tileTitle('起点 · '));
     await tester.pumpAndSettle();
     expect(find.text(S.cellsTempFeels), findsOneWidget);
