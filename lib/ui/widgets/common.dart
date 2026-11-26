@@ -143,6 +143,48 @@ class WeatherCacheNotice extends StatelessWidget {
       if (result.partialCoverage) S.wxCachePartial,
       if (result.stale) S.wxCacheStale,
     ];
+    final urgent = result.stale || result.refreshing || result.refreshFailed;
+    if (!urgent) {
+      return Semantics(
+        liveRegion: true,
+        child: Container(
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.5),
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  Icons.history,
+                  size: 14,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  messages.join(' · '),
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.4,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Semantics(
       liveRegion: true,
       child: Container(

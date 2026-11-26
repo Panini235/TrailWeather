@@ -319,26 +319,33 @@ class _NodeTile extends StatelessWidget {
     final title = tripMode
         ? '${_two(local.hour)}:${_two(local.minute)} · $name$ele'
         : '$name · ${(row.node.distFromStartM / 1000).toStringAsFixed(1)} km$ele';
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final wxCls = classifyNodeWx(row.wx);
+    final hasWxAlert =
+        wxCls.level != NodeWxLevel.none && wxCls.level != NodeWxLevel.unknown;
+    final wxColor = hasWxAlert ? nodeWxColor(wxCls) : null;
     return ListTile(
       dense: true,
       visualDensity: VisualDensity.compact,
       selected: selected,
-      selectedTileColor: Theme.of(context).colorScheme.primaryContainer
-          .withValues(alpha: 0.3),
+      selectedTileColor: theme.colorScheme.primaryContainer.withValues(
+        alpha: 0.3,
+      ),
       leading: Container(
         width: 26,
         height: 26,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          color: wxColor != null
+              ? wxColor.withValues(alpha: 0.14)
+              : theme.colorScheme.surfaceContainerHighest,
           border: selected
-              ? Border.all(
-                  color: Theme.of(context).colorScheme.primary,
-                  width: 2,
-                )
-              : null,
+              ? Border.all(color: theme.colorScheme.primary, width: 2)
+              : (wxColor != null
+                    ? Border.all(color: wxColor, width: 1.5)
+                    : null),
         ),
         child: Text('${index + 1}', style: const TextStyle(fontSize: 12)),
       ),
@@ -569,8 +576,8 @@ class _TransparencyCard extends StatelessWidget {
             const SizedBox(height: 8),
             if (prov != null)
               Text(
-                '${S.fetchedAt}：${prov.fetchedAtUtc.toIso8601String().substring(0, 16)} UTC'
-                '${prov.modelRunUtc == null ? '' : S.detailModelRunLine(prov.modelRunUtc!.toIso8601String().substring(0, 16))}'
+                '${S.fetchedAt}：${_fmtLocalStamp(prov.fetchedAtUtc)}'
+                '${prov.modelRunUtc == null ? '' : S.detailModelRunLine(_fmtLocalStamp(prov.modelRunUtc!))}'
                 '${prov.elevationUsedM == null ? '' : S.detailSourceElevLine(prov.elevationUsedM!.toStringAsFixed(0))}',
                 style: const TextStyle(fontSize: 11, height: 1.5),
               ),
@@ -623,5 +630,10 @@ class _TransparencyCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static String _fmtLocalStamp(DateTime utc) {
+    final l = utc.toLocal();
+    return '${l.year}-${_two(l.month)}-${_two(l.day)} ${_two(l.hour)}:${_two(l.minute)}';
   }
 }

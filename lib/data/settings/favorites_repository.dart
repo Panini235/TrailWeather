@@ -52,6 +52,46 @@ class FavoritesNotifier extends Notifier<List<HikingRoute>> {
     }
   }
 
+  Future<void> rename(String id, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    state = [
+      for (final r in state)
+        if (r.id == id) r.copyWith(name: trimmed) else r,
+    ];
+    await _persist();
+  }
+
+  /// 从导出的 JSON 数组恢复并合并线路（按 id 去重覆盖，保留现有其他线路）。
+  Future<int> importJson(String raw) async {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) {
+      throw const FormatException('备份数据必须是 JSON 数组');
+    }
+    final imported = <HikingRoute>[];
+    for (final item in decoded) {
+      if (item is Map<String, dynamic>) {
+        try {
+          imported.add(HikingRoute.fromJson(item));
+        } catch (_) {
+          // 跳过单条损坏记录，继续尝试恢复其余有效线路
+        }
+      }
+    }
+    if (imported.isEmpty) {
+      throw const FormatException('未找到有效的线路记录');
+    }
+    final byId = <String, HikingRoute>{
+      for (final r in state) r.id: r,
+    };
+    for (final r in imported) {
+      byId[r.id] = r;
+    }
+    state = byId.values.toList();
+    await _persist();
+    return imported.length;
+  }
+
   /// 导出用户自有数据（收藏+导入线路）为 JSON 文本。
   String exportJson() =>
       const JsonEncoder.withIndent('  ')

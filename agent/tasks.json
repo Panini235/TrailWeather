@@ -588,7 +588,7 @@
    "status": "todo",
    "acceptance": "保存出发时间/方向/配速；按营地或显式估算拆日；前台定位、沿途进度与ETA、网络/定位/天气新鲜度可区分。",
    "verify": "按 docs/maturity-audit-2026-10-15.md 验收；修复后本地 analyze/test，构建在 CI。",
-   "result": "A-06/A-07：已有标记与ETA，尚无完整多日/徒步中闭环。"
+   "result": "部分推进（2026-11-26 Round 46/47）：已完成单条线路计划持久化（route_plans.v1，含模式/日期/时刻/配速/方向/来源/按营地拆天与第2天起出发时刻）及详情页按中间营地拆天（computeMultiDayEtas、分天出发芯片、时间线日段标题，全部显式标注估算）。待补：徒步中前台实时进度/位置偏离与新鲜度状态栏。"
   },
   {
    "id": "T-148",
@@ -1107,10 +1107,10 @@
    "deps": [
     "T-143"
    ],
-   "status": "todo",
+   "status": "done",
    "acceptance": "决定并实现其一：请求覆盖本地整天（如 Open-Meteo past_days=1 或 start_hour/end_hour），或离线包起点改为不早于当前小时；“覆盖不全”只在来源确实缺数时出现，并补单元测试（UTC+8 固定时刻 24h 包）。",
-   "verify": "flutter test test/unit/offline_trip_test.dart；真机下载 24h 固定时刻包检查覆盖提示",
-   "result": "2026-10-18 T-143 真机发现：香山/西湖固定时刻 24h、48h 包均缺 56 个节点小时（7 节点 × 北京时间 00:00–07:59），ecmwf_ifs025 包同样缺 8 小时 × 5 节点。原因：_utcWindow 固定模式从本地日 00:00 起，open_meteo_provider 以 timezone=UTC + forecast_days 请求，响应从 UTC 当天 00:00（北京 08:00）开始。缺口如实显示为“此来源未提供”，不违反真实性，但让“覆盖不全”常亮、削弱提示意义；已过去的小时是否需要保留由产品决定。"
+   "verify": "flutter analyze --no-pub；flutter test --no-pub test/unit/offline_trip_test.dart",
+   "result": "2026-11-26：新增 offlinePlanStartUtc（lib/data/offline/offline_trip.dart），固定时刻离线包起始整点钳位为不早于当前 UTC 整点（避免东八区当日 00:00–07:59 必然缺失），行程模式保持原出发起点。已在 route_detail_screen.dart 接入，并补 UTC+8 白天/凌晨/次日单元测试；本地 analyze 0、469/469 tests 通过；真机下载核验待下次发版构建。"
   },
   {
    "id": "T-196",

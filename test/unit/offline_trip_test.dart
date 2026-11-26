@@ -278,4 +278,50 @@ void main() {
       isFalse,
     );
   });
+
+  test('T-195：固定时刻离线包起点不早于当前整点，避免 UTC+8 前 8 小时必缺', () {
+    // 东八区 10:30（02:30 UTC）：当天本地 00:00（前一日 16:00 UTC）应被钳位到 02:00 UTC
+    final nowDaytime = DateTime.utc(2026, 10, 18, 2, 30);
+    final localDayStartUtc = DateTime.utc(2026, 10, 17, 16, 0);
+    expect(
+      offlinePlanStartUtc(
+        mode: OfflineTimeMode.fixed,
+        windowStartUtc: localDayStartUtc,
+        nowUtc: nowDaytime,
+      ),
+      DateTime.utc(2026, 10, 18, 2, 0),
+    );
+
+    // 东八区凌晨 05:15（前一日 21:15 UTC）：当天本地 00:00（2026-10-17 16:00 UTC）应钳位到 21:00 UTC
+    final nowEarlyMorning = DateTime.utc(2026, 10, 17, 21, 15);
+    expect(
+      offlinePlanStartUtc(
+        mode: OfflineTimeMode.fixed,
+        windowStartUtc: localDayStartUtc,
+        nowUtc: nowEarlyMorning,
+      ),
+      DateTime.utc(2026, 10, 17, 21, 0),
+    );
+
+    // 未来日期（明日 00:00+08 = 今日 16:00 UTC）晚于当前 02:30 UTC：保持原起点
+    final tomorrowStartUtc = DateTime.utc(2026, 10, 18, 16, 0);
+    expect(
+      offlinePlanStartUtc(
+        mode: OfflineTimeMode.fixed,
+        windowStartUtc: tomorrowStartUtc,
+        nowUtc: nowDaytime,
+      ),
+      tomorrowStartUtc,
+    );
+
+    // 行程模式保留用户选择的出发起点
+    expect(
+      offlinePlanStartUtc(
+        mode: OfflineTimeMode.trip,
+        windowStartUtc: localDayStartUtc,
+        nowUtc: nowDaytime,
+      ),
+      localDayStartUtc,
+    );
+  });
 }

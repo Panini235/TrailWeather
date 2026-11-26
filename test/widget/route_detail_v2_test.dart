@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trailweather/data/app_providers.dart';
 import 'package:trailweather/data/routes/route_models.dart';
 import 'package:trailweather/data/settings/favorites_repository.dart';
+import 'package:trailweather/data/settings/route_plans_repository.dart';
 import 'package:trailweather/data/settings/settings_repository.dart';
 import 'package:trailweather/ui/detail/route_detail_screen.dart';
 import 'package:trailweather/ui/detail/ridge_band.dart';
@@ -472,5 +473,82 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(settingsProvider).routeMapLayerId, '');
     expect(find.text(S.miniMapLayerFailed), findsNothing);
+  });
+
+  testWidgets('控制条不使用缺字三角符号；大字号节点详情不溢出；线路计划持久化恢复', (tester) async {
+    final container = await _pump(tester, width: 390, height: 844, textScale: 2.0);
+    expect(find.textContaining('▴'), findsNothing);
+    expect(find.textContaining('▾'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    // 切换为行程模式与反向行走，验证计划被保存到 routePlansProvider。
+    await tester.tap(find.byTooltip(RegExp(S.detailTimeAndPace)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(S.modeTrip));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text(S.reverseRoute), 250);
+    await tester.ensureVisible(find.text(S.reverseRoute));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(S.reverseRoute));
+    await tester.pumpAndSettle();
+
+    final savedPlan = container.read(routePlansProvider)['v2-detail'];
+    expect(savedPlan, isNotNull);
+    expect(savedPlan!.mode, 'trip');
+    expect(savedPlan.reversed, isTrue);
+
+    // 打开节点详情，验证大字号 KeyWeatherValues 无溢出。
+    await tester.scrollUntilVisible(_tileTitle('起点 · '), 300);
+    await tester.ensureVisible(_tileTitle('起点 · '));
+    await tester.pumpAndSettle();
+    await tester.tap(_tileTitle('起点 · '));
+    await tester.pumpAndSettle();
+    expect(find.text(S.cellsTempFeels), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('多日营地分段：行程模式按营地拆天、显示每天分段标题并持久化开关', (tester) async {
+    final campRoute = HikingRoute(
+      id: 'multi-day-route',
+      name: '两日营地线',
+      origin: RouteOrigin.import,
+      segments: [
+        [
+          for (var i = 0; i < 40; i++)
+            LatLng(39.99 + i * 0.001, 116.18 + i * 0.001),
+        ],
+      ],
+      elevationsM: [for (var i = 0; i < 40; i++) i * 20.0],
+      sourceName: '测试',
+      waypoints: const [
+        RouteWaypoint(
+          name: '东灵营地',
+          point: LatLng(39.99 + 20 * 0.001, 116.18 + 20 * 0.001),
+          type: WaypointType.camp,
+        ),
+      ],
+    );
+
+    final container = await _pump(tester, route: campRoute);
+    await tester.tap(find.byTooltip(RegExp(S.detailTimeAndPace)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(S.modeTrip));
+    await tester.pumpAndSettle();
+
+    expect(find.text(S.detailSplitByCamps), findsOneWidget);
+    expect(find.text(S.detailDayChip(2, '07:00')), findsOneWidget);
+    expect(find.text(S.detailModeMultiDay(2)), findsOneWidget);
+    expect(find.textContaining('第 1 天'), findsOneWidget);
+    expect(find.textContaining('第 2 天'), findsOneWidget);
+
+    // 关闭按营地拆天，验证分段收起且状态持久化
+    await tester.tap(find.text(S.detailSplitByCamps));
+    await tester.pumpAndSettle();
+    expect(find.text(S.detailDayChip(2, '07:00')), findsNothing);
+    expect(find.text(S.detailModeMultiDay(2)), findsNothing);
+    expect(
+      container.read(routePlansProvider)['multi-day-route']?.splitByCamps,
+      isFalse,
+    );
   });
 }

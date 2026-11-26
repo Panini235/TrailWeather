@@ -50,6 +50,11 @@ class _TimeControlsCard extends StatelessWidget {
     required this.onStartTime,
     required this.pace,
     required this.onPace,
+    this.campCount = 0,
+    this.splitByCamps = true,
+    this.onSplitByCamps,
+    this.dayStartTimes = const {},
+    this.onDayStartTime,
   });
 
   final TimeMode mode;
@@ -64,6 +69,11 @@ class _TimeControlsCard extends StatelessWidget {
   final void Function(TimeOfDay) onStartTime;
   final PaceConfig pace;
   final void Function(PaceConfig) onPace;
+  final int campCount;
+  final bool splitByCamps;
+  final void Function(bool)? onSplitByCamps;
+  final Map<int, ({int hour, int minute})> dayStartTimes;
+  final void Function(int day, TimeOfDay time)? onDayStartTime;
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +97,9 @@ class _TimeControlsCard extends StatelessWidget {
               style: const TextStyle(fontSize: 11, height: 1.4),
             ),
             const SizedBox(height: 8),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
               children: [
                 OutlinedButton.icon(
                   icon: const Icon(Icons.calendar_today, size: 16),
@@ -105,7 +117,6 @@ class _TimeControlsCard extends StatelessWidget {
                     if (d != null) onDate(d);
                   },
                 ),
-                const SizedBox(width: 8),
                 if (mode == TimeMode.trip)
                   OutlinedButton.icon(
                     icon: const Icon(Icons.schedule, size: 16),
@@ -165,6 +176,57 @@ class _TimeControlsCard extends StatelessWidget {
                 trailing: const Icon(Icons.tune, size: 18),
                 onTap: () => _showPaceSheet(context),
               ),
+            if (mode == TimeMode.trip && campCount > 0) ...[
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text(
+                  S.detailSplitByCamps,
+                  style: TextStyle(fontSize: 13),
+                ),
+                subtitle: Text(
+                  S.detailSplitByCampsHint(campCount),
+                  style: const TextStyle(fontSize: 11),
+                ),
+                value: splitByCamps,
+                onChanged: onSplitByCamps,
+              ),
+              if (splitByCamps) ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (var d = 2; d <= campCount + 1; d++)
+                      ActionChip(
+                        avatar: const Icon(Icons.schedule, size: 15),
+                        label: Text(
+                          S.detailDayChip(
+                            d,
+                            '${_two(dayStartTimes[d]?.hour ?? 7)}:'
+                            '${_two(dayStartTimes[d]?.minute ?? 0)}',
+                          ),
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () async {
+                          final cur = dayStartTimes[d];
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: TimeOfDay(
+                              hour: cur?.hour ?? 7,
+                              minute: cur?.minute ?? 0,
+                            ),
+                          );
+                          if (picked != null) {
+                            onDayStartTime?.call(d, picked);
+                          }
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+              ],
+            ],
             if (mode == TimeMode.trip)
               Text(
                 S.etaIsEstimate,
@@ -284,13 +346,23 @@ class _ControlBar extends ConsumerWidget {
       child: Row(
         children: [
           Flexible(
-            flex: 2,
             child: ActionChip(
               avatar: const Icon(Icons.schedule, size: 16),
-              label: Text(
-                '$timeLabel ${timeOpen ? '▴' : '▾'}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              label: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      timeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Icon(
+                    timeOpen ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+                    size: 18,
+                  ),
+                ],
               ),
               tooltip: '$timeLabel · ${S.detailTimeAndPace}',
               onPressed: onToggleTime,
@@ -317,10 +389,18 @@ class _ControlBar extends ConsumerWidget {
               ],
               child: Chip(
                 avatar: const Icon(Icons.cloud_outlined, size: 16),
-                label: Text(
-                  '${current?.caps.displayName ?? providerId} ▾',
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        current?.caps.displayName ?? providerId,
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                      ),
+                    ),
+                    const Icon(Icons.arrow_drop_down, size: 18),
+                  ],
                 ),
               ),
             ),

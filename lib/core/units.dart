@@ -11,7 +11,9 @@ class Units {
   static double mToFt(double m) => m * 3.280839895;
 
   static String temp(double c, {required bool imperial, int digits = 0}) {
-    final v = imperial ? cToF(c) : c;
+    var v = imperial ? cToF(c) : c;
+    final threshold = 0.5 / math.pow(10, digits);
+    if (v.abs() < threshold) v = 0.0;
     return '${v.toStringAsFixed(digits)}°${imperial ? 'F' : 'C'}';
   }
 
@@ -48,6 +50,16 @@ class Units {
   static String elevationM(double m, {required bool imperial}) {
     if (imperial) return '${mToFt(m).toStringAsFixed(0)} ft';
     return '${m.toStringAsFixed(0)} m';
+  }
+
+  static String snowfallCmPerH(double cm, {required bool imperial}) {
+    if (imperial) return '${(cm * 10 / 25.4).toStringAsFixed(2)} in/h';
+    return '${cm.toStringAsFixed(1)} cm/h';
+  }
+
+  static String snowDepthM(double m, {required bool imperial}) {
+    if (imperial) return '${(m * 39.37007874).toStringAsFixed(1)} in';
+    return '${(m * 100).round()} cm';
   }
 
   /// 风向（气象学“来向”，各来源均为 wind-from 方向）：八方位加“风”字并附度数，

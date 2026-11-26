@@ -255,12 +255,13 @@ class HikingRoute {
   );
 
   HikingRoute copyWith({
+    String? name,
     List<List<LatLng>>? segments,
     List<double?>? elevationsM,
     List<RouteWaypoint>? waypoints,
   }) => HikingRoute(
     id: id,
-    name: name,
+    name: name ?? this.name,
     origin: origin,
     segments: segments ?? this.segments,
     elevationsM: elevationsM ?? this.elevationsM,

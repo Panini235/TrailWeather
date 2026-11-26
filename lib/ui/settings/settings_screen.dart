@@ -72,39 +72,54 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           Card(
-            child: ListTile(
-              dense: true,
-              title: const Text(
-                S.settingsTheme,
-                style: TextStyle(fontSize: 14),
-              ),
-              trailing: SegmentedButton<ThemeMode>(
-                segments: const [
-                  ButtonSegment(
-                    value: ThemeMode.system,
-                    label: Text(
-                      S.settingsThemeSystem,
-                      style: TextStyle(fontSize: 12),
-                    ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    S.settingsTheme,
+                    style: TextStyle(fontSize: 14),
                   ),
-                  ButtonSegment(
-                    value: ThemeMode.light,
-                    label: Text(
-                      S.settingsThemeLight,
-                      style: TextStyle(fontSize: 12),
-                    ),
-                  ),
-                  ButtonSegment(
-                    value: ThemeMode.dark,
-                    label: Text(
-                      S.settingsThemeDark,
-                      style: TextStyle(fontSize: 12),
-                    ),
+                  const SizedBox(height: 8),
+                  SegmentedButton<ThemeMode>(
+                    segments: const [
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        label: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            S.settingsThemeSystem,
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        label: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            S.settingsThemeLight,
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        label: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            S.settingsThemeDark,
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                    ],
+                    selected: {settings.themeMode},
+                    onSelectionChanged: (s) =>
+                        notifier.update(settings.copyWith(themeMode: s.first)),
                   ),
                 ],
-                selected: {settings.themeMode},
-                onSelectionChanged: (s) =>
-                    notifier.update(settings.copyWith(themeMode: s.first)),
               ),
             ),
           ),
@@ -341,6 +356,20 @@ class SettingsScreen extends ConsumerWidget {
                     await _copy(context, json);
                   },
                 ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.file_upload_outlined, size: 20),
+                  title: const Text(
+                    S.settingsImportBackup,
+                    style: TextStyle(fontSize: 13),
+                  ),
+                  subtitle: const Text(
+                    S.settingsImportBackupHint,
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, size: 18),
+                  onTap: () => _showImportBackupDialog(context, ref),
+                ),
               ],
             ),
           ),
@@ -376,6 +405,21 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ],
         ),
+      );
+    }
+  }
+
+  Future<void> _showImportBackupDialog(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final count = await showDialog<int>(
+      context: context,
+      builder: (_) => const _ImportBackupDialog(),
+    );
+    if (count != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(S.settingsImportBackupSuccess(count))),
       );
     }
   }
@@ -596,10 +640,17 @@ class _CacheCardState extends ConsumerState<_CacheCard> {
       CacheNs.weather: S.settingsCacheWeather,
       CacheNs.user: S.settingsCacheUser,
     };
+    final visibleNamespaces = [
+      for (final ns in [CacheNs.weather, CacheNs.map, CacheNs.routes, CacheNs.user])
+        if (ns == CacheNs.weather ||
+            ns == CacheNs.map ||
+            (_stats?[ns]?.$1 ?? 0) > 0)
+          ns,
+    ];
     return Card(
       child: Column(
         children: [
-          for (final ns in CacheNs.all)
+          for (final ns in visibleNamespaces)
             ListTile(
               dense: true,
               title: Text(
@@ -624,6 +675,87 @@ class _CacheCardState extends ConsumerState<_CacheCard> {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _ImportBackupDialog extends ConsumerStatefulWidget {
+  const _ImportBackupDialog();
+
+  @override
+  ConsumerState<_ImportBackupDialog> createState() =>
+      _ImportBackupDialogState();
+}
+
+class _ImportBackupDialogState extends ConsumerState<_ImportBackupDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text(S.settingsImportBackupDialogTitle),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _ctrl,
+              maxLines: 6,
+              style: const TextStyle(fontSize: 12),
+              decoration: InputDecoration(
+                hintText: S.settingsImportBackupInputHint,
+                border: const OutlineInputBorder(),
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.paste, size: 16),
+                label: const Text(S.settingsImportBackupPaste),
+                onPressed: () async {
+                  final data = await Clipboard.getData('text/plain');
+                  if (data?.text != null && mounted) {
+                    _ctrl.text = data!.text!;
+                    setState(() => _error = null);
+                  }
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(S.cancel),
+        ),
+        FilledButton(
+          onPressed: () async {
+            try {
+              final n = await ref
+                  .read(favoritesProvider.notifier)
+                  .importJson(_ctrl.text);
+              if (context.mounted) Navigator.pop(context, n);
+            } catch (_) {
+              if (mounted) {
+                setState(() => _error = S.settingsImportBackupInvalid);
+              }
+            }
+          },
+          child: const Text(S.settingsImportBackupAction),
+        ),
+      ],
     );
   }
 }

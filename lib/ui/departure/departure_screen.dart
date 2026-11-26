@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/units.dart';
 import '../../data/app_providers.dart';
 import '../../data/routes/route_models.dart';
 import '../../data/routes/route_sampling.dart';
@@ -56,13 +57,17 @@ String _name(WxVar v) => switch (v) {
   WxVar.precip => S.departureVarPrecip,
   _ => v.name,
 };
-String _value(WxVar v, double? n) => n == null
+String _value(WxVar v, double? n, AppSettings settings) => n == null
     ? S.notProvided
-    : '${n.toStringAsFixed(1)} ${switch (v) {
-        WxVar.temperature => '℃',
-        WxVar.windGust => 'm/s',
-        _ => 'mm',
-      }}';
+    : switch (v) {
+        WxVar.temperature => Units.temp(
+          n,
+          imperial: settings.imperial,
+          digits: 1,
+        ),
+        WxVar.windGust => Units.windMs(n, unit: settings.windUnit),
+        _ => Units.precipMm(n, imperial: settings.imperial),
+      };
 
 class DepartureScreen extends ConsumerStatefulWidget {
   const DepartureScreen({super.key, required this.args});
@@ -691,6 +696,7 @@ class _DepartureEvidence extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final a = assessment;
+    final settings = ref.watch(settingsProvider);
     final past = a.startUtc.isBefore(ref.read(weatherNowProvider)());
     return Scaffold(
       appBar: AppBar(title: const Text(S.departureEvidenceTitle)),
@@ -799,7 +805,7 @@ class _DepartureEvidence extends ConsumerWidget {
                         for (final v in s.sourceTimesUtc.keys)
                           S.departureSampleLine(
                             _name(v),
-                            _value(v, s.values[v]),
+                            _value(v, s.values[v], settings),
                             _stamp(s.sourceTimesUtc[v]!),
                           ),
                       ].join('\n'),

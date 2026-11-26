@@ -9,8 +9,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 
+import '../../core/coord_parse.dart';
 import '../../core/geo.dart';
 import '../../data/app_providers.dart';
+import '../../data/geocode.dart';
 import '../../data/location/location_service.dart';
 import '../../data/map/tianditu.dart';
 import '../../data/routes/route_exporter.dart';
@@ -50,7 +52,10 @@ class PlannerProfile {
 /// 底部实时给出距离、累计爬升 / 下降与估算用时，以及海拔剖面。等高线与地形阴影默认打开。
 /// 动效克制：点、线、数字都随手指即时更新，不做过渡动画。
 class RoutePlannerScreen extends ConsumerStatefulWidget {
-  const RoutePlannerScreen({super.key});
+  const RoutePlannerScreen({super.key, this.initialRoute});
+
+  /// 非空时进入“编辑已有线路”模式；保存时默认原位更新，也可勾选另存为新线路。
+  final HikingRoute? initialRoute;
 
   @override
   ConsumerState<RoutePlannerScreen> createState() => _RoutePlannerScreenState();
@@ -60,9 +65,11 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
   final MapController _mapController = MapController();
   final List<LatLng> _points = [];
 
-  /// 撤销快照：轨迹点与航点一起存（“清空”也能撤销）。
+  /// 撤销/重做快照：轨迹点与航点一起存（“清空”也能撤销与重做）。
   final List<(List<LatLng>, List<RouteWaypoint>)> _undoStack = [];
+  final List<(List<LatLng>, List<RouteWaypoint>)> _redoStack = [];
   final List<RouteWaypoint> _waypoints = [];
+  int? _simplifiedFrom;
   PlannerMode _mode = PlannerMode.draw;
 
   /// 选中的轨迹点（可删除）。
@@ -84,6 +91,32 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
   void initState() {
     super.initState();
     _dem.addListener(_onDemTile);
+    final init = widget.initialRoute;
+    if (init != null) {
+      final rawPts = init.flatPoints;
+      if (rawPts.length > 100) {
+        _points.addAll(
+          Geo.simplifyTrack(rawPts, const [], targetMaxPoints: 80).$1,
+        );
+        _simplifiedFrom = rawPts.length;
+      } else {
+        _points.addAll(rawPts);
+      }
+      _waypoints.addAll(init.waypoints);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _refreshProfile();
+        if (_simplifiedFrom != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                S.plannerSimplifiedForEdit(_simplifiedFrom!, _points.length),
+              ),
+            ),
+          );
+        }
+      });
+    }
   }
 
   @override
@@ -137,6 +170,7 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
   void _pushUndo() {
     _undoStack.add((List.of(_points), List.of(_waypoints)));
     if (_undoStack.length > 50) _undoStack.removeAt(0);
+    _redoStack.clear();
   }
 
   void _edited() {
@@ -164,6 +198,8 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
 
   void _undo() {
     if (_undoStack.isNotEmpty) {
+      _redoStack.add((List.of(_points), List.of(_waypoints)));
+      if (_redoStack.length > 50) _redoStack.removeAt(0);
       final (points, waypoints) = _undoStack.removeLast();
       _points
         ..clear()
@@ -172,8 +208,24 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
         ..clear()
         ..addAll(waypoints);
     } else if (_points.isNotEmpty) {
+      _redoStack.add((List.of(_points), List.of(_waypoints)));
+      if (_redoStack.length > 50) _redoStack.removeAt(0);
       _points.removeLast();
     }
+    _edited();
+  }
+
+  void _redo() {
+    if (_redoStack.isEmpty) return;
+    _undoStack.add((List.of(_points), List.of(_waypoints)));
+    if (_undoStack.length > 50) _undoStack.removeAt(0);
+    final (points, waypoints) = _redoStack.removeLast();
+    _points
+      ..clear()
+      ..addAll(points);
+    _waypoints
+      ..clear()
+      ..addAll(waypoints);
     _edited();
   }
 
@@ -327,81 +379,26 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
     _mapController.move(_basemap.toDisplay(wgs), math.max(cam.zoom, 14));
   }
 
+  Future<void> _openSearchSheet() async {
+    final picked = await showModalBottomSheet<LatLng>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const _PlannerSearchSheet(),
+    );
+    if (picked != null && mounted) {
+      _moveTo(picked);
+    }
+  }
+
   // ---------------------------------------------------------------- 航点、保存、导出
 
   Future<void> _showAddWaypointDialog(LatLng pt) async {
-    final nameCtrl = TextEditingController(
-      text: S.plannerWaypointDefaultName(_waypoints.length + 1),
-    );
-    final descCtrl = TextEditingController();
-    var selectedType = WaypointType.poi;
-
     final created = await showDialog<RouteWaypoint>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: const Text(S.plannerAddWaypointTitle),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: S.plannerWaypointNameLabel,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<WaypointType>(
-                  initialValue: selectedType,
-                  decoration: const InputDecoration(
-                    labelText: S.plannerWaypointTypeLabel,
-                  ),
-                  items: WaypointType.values.map((t) {
-                    return DropdownMenuItem(
-                      value: t,
-                      child: Text(waypointTypeLabel(t)),
-                    );
-                  }).toList(),
-                  onChanged: (v) {
-                    if (v != null) setDlgState(() => selectedType = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: descCtrl,
-                  decoration: const InputDecoration(
-                    labelText: S.plannerWaypointDescLabel,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text(S.cancel),
-            ),
-            FilledButton(
-              onPressed: () {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) return;
-                Navigator.pop(
-                  ctx,
-                  RouteWaypoint(
-                    name: name,
-                    point: pt,
-                    type: selectedType,
-                    desc: descCtrl.text.trim().isEmpty
-                        ? null
-                        : descCtrl.text.trim(),
-                  ),
-                );
-              },
-              child: const Text(S.plannerAdd),
-            ),
-          ],
-        ),
+      builder: (_) => _AddWaypointDialog(
+        point: pt,
+        defaultName: S.plannerWaypointDefaultName(_waypoints.length + 1),
       ),
     );
 
@@ -438,72 +435,37 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
       return;
     }
 
-    final nameCtrl = TextEditingController(
-      text: S.plannerDefaultRouteName(DateTime.now().month, DateTime.now().day),
-    );
-    final descCtrl = TextEditingController();
+    final init = widget.initialRoute;
     final stats = _profile.stats;
-
-    final confirmed = await showDialog<bool>(
+    final result = await showDialog<_SaveRouteResult>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text(S.plannerSaveTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(
-                labelText: S.plannerRouteNameLabel,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: descCtrl,
-              maxLines: 2,
-              decoration: const InputDecoration(labelText: S.plannerDescLabel),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              S.plannerSaveSummary(
-                distKm: (_totalDistM / 1000.0).toStringAsFixed(2),
-                ascentM: stats == null ? null : displayElevation(stats.ascentM),
-                waypoints: _waypoints.length,
-                duration: _durationText(),
-              ),
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                height: 1.5,
-              ),
-            ),
-          ],
+      builder: (_) => _SaveRouteDialog(
+        initialName:
+            init?.name ??
+            S.plannerDefaultRouteName(DateTime.now().month, DateTime.now().day),
+        initialDesc: init?.description ?? '',
+        summary: S.plannerSaveSummary(
+          distKm: (_totalDistM / 1000.0).toStringAsFixed(2),
+          ascentM: stats == null ? null : displayElevation(stats.ascentM),
+          waypoints: _waypoints.length,
+          duration: _durationText(),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text(S.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(S.plannerSaveAndForecast),
-          ),
-        ],
+        isEditing: init != null,
       ),
     );
 
-    if (confirmed == true && mounted) {
-      final name = nameCtrl.text.trim().isEmpty
-          ? S.plannerUntitledRoute
-          : nameCtrl.text.trim();
+    if (result != null && mounted) {
+      final name = result.name.isEmpty ? S.plannerUntitledRoute : result.name;
       // 海拔齐全时按剖面样点保存，详情页的海拔剖面、爬升与配速都能用上；
       // 来源名注明海拔是公开高程数据估算。不齐时只存手绘点、海拔留空，不编造。
       final withElev = _profile.complete;
+      final keepId = init != null && !result.saveAsCopy;
       final route = HikingRoute(
-        id: 'planned-${DateTime.now().millisecondsSinceEpoch}',
+        id: keepId
+            ? init.id
+            : 'planned-${DateTime.now().millisecondsSinceEpoch}',
         name: name,
-        origin: RouteOrigin.planned,
+        origin: keepId ? init.origin : RouteOrigin.planned,
         segments: [withElev ? List.of(_profile.points) : List.of(_points)],
         elevationsM: withElev
             ? [for (final e in _profile.elevM) e]
@@ -511,8 +473,8 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
         sourceName: withElev
             ? S.plannerSourceNameWithElev
             : S.plannerSourceName,
-        importedAtUtc: DateTime.now().toUtc(),
-        description: descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
+        importedAtUtc: keepId ? init.importedAtUtc : DateTime.now().toUtc(),
+        description: result.description,
         waypoints: List.of(_waypoints),
       );
 
@@ -608,12 +570,19 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(S.plannerTitle),
+        title: Text(
+          widget.initialRoute != null ? S.plannerEditTitle : S.plannerTitle,
+        ),
         actions: [
           IconButton(
             tooltip: S.plannerUndo,
             icon: const Icon(Icons.undo),
             onPressed: _points.isEmpty && _undoStack.isEmpty ? null : _undo,
+          ),
+          IconButton(
+            tooltip: S.plannerRedo,
+            icon: const Icon(Icons.redo),
+            onPressed: _redoStack.isEmpty ? null : _redo,
           ),
           IconButton(
             tooltip: S.plannerReverse,
@@ -656,6 +625,24 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
               ),
+              onMapReady: () {
+                if (widget.initialRoute != null && _points.isNotEmpty) {
+                  final disp = [
+                    for (final p in _points) basemap.toDisplay(p),
+                  ];
+                  if (disp.length >= 2) {
+                    _mapController.fitCamera(
+                      CameraFit.coordinates(
+                        coordinates: disp,
+                        padding: const EdgeInsets.fromLTRB(48, 120, 64, 180),
+                        maxZoom: 15,
+                      ),
+                    );
+                  } else {
+                    _mapController.move(disp.first, 14);
+                  }
+                }
+              },
               onTap: _onTapMap,
             ),
             children: [
@@ -760,6 +747,13 @@ class _RoutePlannerScreenState extends ConsumerState<RoutePlannerScreen> {
                   tooltip: S.locateMe,
                   onPressed: _locating ? null : _locate,
                   child: const Icon(Icons.my_location),
+                ),
+                const SizedBox(height: 8),
+                FloatingActionButton.small(
+                  heroTag: 'plannerSearch',
+                  tooltip: S.plannerSearchLocation,
+                  onPressed: _openSearchSheet,
+                  child: const Icon(Icons.search),
                 ),
               ],
             ),
@@ -1321,4 +1315,336 @@ class _ProfilePainter extends CustomPainter {
       old.markerDistM != markerDistM ||
       old.line != line ||
       old.text != text;
+}
+
+class _AddWaypointDialog extends StatefulWidget {
+  const _AddWaypointDialog({
+    required this.point,
+    required this.defaultName,
+  });
+
+  final LatLng point;
+  final String defaultName;
+
+  @override
+  State<_AddWaypointDialog> createState() => _AddWaypointDialogState();
+}
+
+class _AddWaypointDialogState extends State<_AddWaypointDialog> {
+  late final TextEditingController _nameCtrl = TextEditingController(
+    text: widget.defaultName,
+  );
+  final TextEditingController _descCtrl = TextEditingController();
+  WaypointType _selectedType = WaypointType.poi;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text(S.plannerAddWaypointTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: S.plannerWaypointNameLabel,
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<WaypointType>(
+              initialValue: _selectedType,
+              decoration: const InputDecoration(
+                labelText: S.plannerWaypointTypeLabel,
+              ),
+              items: WaypointType.values.map((t) {
+                return DropdownMenuItem(
+                  value: t,
+                  child: Text(waypointTypeLabel(t)),
+                );
+              }).toList(),
+              onChanged: (v) {
+                if (v != null) setState(() => _selectedType = v);
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _descCtrl,
+              decoration: const InputDecoration(
+                labelText: S.plannerWaypointDescLabel,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(S.cancel),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = _nameCtrl.text.trim();
+            if (name.isEmpty) return;
+            Navigator.pop(
+              context,
+              RouteWaypoint(
+                name: name,
+                point: widget.point,
+                type: _selectedType,
+                desc: _descCtrl.text.trim().isEmpty
+                    ? null
+                    : _descCtrl.text.trim(),
+              ),
+            );
+          },
+          child: const Text(S.plannerAdd),
+        ),
+      ],
+    );
+  }
+}
+
+typedef _SaveRouteResult = ({
+  String name,
+  String? description,
+  bool saveAsCopy,
+});
+
+class _SaveRouteDialog extends StatefulWidget {
+  const _SaveRouteDialog({
+    required this.initialName,
+    required this.initialDesc,
+    required this.summary,
+    required this.isEditing,
+  });
+
+  final String initialName;
+  final String initialDesc;
+  final String summary;
+  final bool isEditing;
+
+  @override
+  State<_SaveRouteDialog> createState() => _SaveRouteDialogState();
+}
+
+class _SaveRouteDialogState extends State<_SaveRouteDialog> {
+  late final TextEditingController _nameCtrl = TextEditingController(
+    text: widget.initialName,
+  );
+  late final TextEditingController _descCtrl = TextEditingController(
+    text: widget.initialDesc,
+  );
+  bool _saveAsCopy = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text(S.plannerSaveTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: S.plannerRouteNameLabel,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _descCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: S.plannerDescLabel),
+            ),
+            if (widget.isEditing) ...[
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(S.plannerSaveAsCopy),
+                value: _saveAsCopy,
+                onChanged: (v) => setState(() => _saveAsCopy = v ?? false),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Text(
+              widget.summary,
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(S.cancel),
+        ),
+        FilledButton(
+          onPressed: () {
+            final desc = _descCtrl.text.trim();
+            Navigator.pop<_SaveRouteResult>(context, (
+              name: _nameCtrl.text.trim(),
+              description: desc.isEmpty ? null : desc,
+              saveAsCopy: _saveAsCopy,
+            ));
+          },
+          child: const Text(S.plannerSaveAndForecast),
+        ),
+      ],
+    );
+  }
+}
+
+class _PlannerSearchSheet extends ConsumerStatefulWidget {
+  const _PlannerSearchSheet();
+
+  @override
+  ConsumerState<_PlannerSearchSheet> createState() =>
+      _PlannerSearchSheetState();
+}
+
+class _PlannerSearchSheetState extends ConsumerState<_PlannerSearchSheet> {
+  final TextEditingController _ctrl = TextEditingController();
+  ParsedCoordinate? _coord;
+  List<PlaceSuggestion> _places = const [];
+  bool _loading = false;
+  bool _searched = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _onChanged(String value) {
+    final parsed = parseCoordinate(value);
+    setState(() {
+      _coord = parsed;
+      _error = null;
+      if (value.trim().isEmpty || parsed != null) {
+        _places = const [];
+        _searched = false;
+      }
+    });
+  }
+
+  Future<void> _submit() async {
+    final q = _ctrl.text.trim();
+    if (q.isEmpty) return;
+    final parsed = parseCoordinate(q);
+    if (parsed != null) {
+      Navigator.pop(context, parsed.point);
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final results = await ref.read(geocodeServiceProvider).search(q);
+      if (!mounted) return;
+      setState(() {
+        _places = results;
+        _searched = true;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = S.plannerSearchFailed;
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, inset + 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            S.plannerSearchLocation,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _ctrl,
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            onChanged: _onChanged,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              hintText: S.plannerSearchHint,
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: IconButton(
+                tooltip: S.plannerSearchLocation,
+                icon: const Icon(Icons.arrow_forward),
+                onPressed: _submit,
+              ),
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (_loading) const LinearProgressIndicator(),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          if (_coord != null)
+            ListTile(
+              leading: const Icon(Icons.my_location),
+              title: Text(
+                '${_coord!.point.latitude.toStringAsFixed(4)}, '
+                '${_coord!.point.longitude.toStringAsFixed(4)}',
+              ),
+              subtitle: _coord!.swapped
+                  ? const Text(S.coordinateSwappedNote)
+                  : null,
+              onTap: () => Navigator.pop(context, _coord!.point),
+            ),
+          if (_searched && _places.isEmpty && _coord == null && _error == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(S.plannerSearchEmpty),
+            ),
+          for (final p in _places)
+            ListTile(
+              leading: const Icon(Icons.place_outlined),
+              title: Text(p.name),
+              subtitle: p.displayName == p.name ? null : Text(p.displayName),
+              onTap: () => Navigator.pop(context, LatLng(p.lat, p.lon)),
+            ),
+        ],
+      ),
+    );
+  }
 }

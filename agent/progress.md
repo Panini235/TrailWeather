@@ -777,3 +777,23 @@ T-199/T-200：按用户九项详情页反馈及追加3D方向问题集中修复�
 用户“可以”确认2:1方案A。删除剖面下两个实底天气块、峰值快捷入口及闲置计算/字符串；重要读数留在摘要，数字17/单位12并保留既有阈值颜色，选中节点当前雨量/阵风照常显示。单位排版仍将整条真实读数作为一次动画切换，避免切单位时产生旧数值/新单位组合。原衣物动画、直接偏好/场景/依据、地图与3D保持。
 
 本地analyze无问题，464/464 tests通过；440x956参考对照及390px/1.6x深浅色截图，各自采集1/1通过。证据docs/verification/detail-summary-2026-10-21/。按用户降低CI频率要求，此次小范围视觉收敛不新增CI/手机包，提交skip ci；历史CI39537375943/真机证据只对应282a663，不代表本版已重新编译或真机。T-201按已确认范围完成，未合并/发布，裤装仍未新增。
+
+## Round 46 — 2026-11-26（全应用审查第一批细节修复 + 第二批离线/行程规划与管理升级）
+
+**完成**：
+- **单位与格式化修复**：`Units.temp` 消除 `-0°C`/`-0°F`；新增 `snowfallCmPerH` / `snowDepthM` 并接入 `WxVarGrid`；`LayeringCard` 温度分段、出发窗口依据页与地图页线路列表/选中卡统一遵循英制/风速/米制爬升单位；`KeyWeatherValues` 改用 `LayoutBuilder + Wrap` 避免 360px/2x 大字号裁剪溢出。
+- **UI 与交互打磨**：详情控制条 `▴`/`▾` 改为 Material 箭头图标并均分弹性空间；`_TimeControlsCard` 日期/出发按钮改 `Wrap` 消除 2x 字号横向溢出；`RouteDetailScreen` 失败卡改用 `fetchErrorText`，取消收藏支持 SnackBar 撤销；`_TransparencyCard` 展示本地时间；`_NodeTile` 编号圆圈按天气阈值着色；`WeatherCacheNotice` 正常缓存命中降为紧凑轻条；地图页提示条可手动或点图后关闭；设置页主题切换竖排防挤压、隐藏永远为空的缓存分类。
+- **T-195 与单条线路计划持久化**：`offlinePlanStartUtc` 将固定时刻离线包起点钳位至不早于当前整点；新增 `RoutePlansNotifier`（`route_plans.v1`）保存每条线路的模式、未来日期、时刻、配速、反向与来源。
+- **离线查看体验升级**：`OfflineTripScreen` 新增 `_OfflineSummaryCard`、`RidgeWeatherBand`、`LayeringCard` 及可折叠节点 24 小时气象图（严格不触发网络与天气仓库）。
+- **我的行程管理与备份恢复**：`FavoritesNotifier` 支持重命名与 JSON 数组导入合并；首页新增离线包数量与待更新数状态、≥4 条时的搜索框、线路重命名与 GPX/KML 导出菜单；设置页新增 JSON 备份导入恢复。
+
+**验证**：`~/flutter-sdk/bin/flutter analyze --no-pub` 0 issues；`~/flutter-sdk/bin/flutter test --no-pub` **469/469** 通过（新增 5 项单测/组件测覆盖 `-0°C`、T-195、计划持久化、备份恢复、离线山脊带/穿衣卡、大字号控制条与行程重命名）。未修改 `pubspec.yaml`/`pubspec.lock`，未 push 或触发 CI，真机验收待下次统一构建。
+
+## Round 47 — 2026-11-26（第三批多日营地分段、规划工坊进阶与地图默认视野）
+
+**完成**：
+- **多日营地分段行程（T-147 部分）**：`lib/data/weather/eta.dart` 新增 `campSplitIndices`、`TripDayStage`、`MultiDayEtaResult` 与 `computeMultiDayEtas`，行程模式下以中间营地航点（不含起终点）拆天、营地保留前一日到达时间，次日起按本地日出发时刻重新起算并保持时间单调递增；`SavedRoutePlan` 扩展兼容字段 `splitByCamps` 与 `dayStartTimes`；`RouteDetailScreen` / `_TimeControlsCard` 新增“按营地拆成多日行程”开关、第 2..N 天出发时刻配置芯片、摘要日段标签、分天日落与时间线日段标题（全流程显式标注“估算”）。
+- **规划工坊进阶（`RoutePlannerScreen`）与二次编辑闭环**：AppBar 新增重做（Redo）栈与按钮（新编辑时清空重做栈）；右侧工具栏新增地名与经纬度快速搜索小 FAB（`_PlannerSearchSheet`，复用 `parseCoordinate` 与 `GeocodeService`）；支持通过 `/planner` `extra: HikingRoute` 传入已有线路进行编辑（超过 100 点时用 `Geo.simplifyTrack` 简化为最多 80 个可编辑控制点并 SnackBar 告知原始/保留点数），支持原位保存或勾选“另存为新线路”；`_AddWaypointDialog` 与 `_SaveRouteDialog` 重构为独立 `StatefulWidget` 妥善释放控制器；`TripsScreen` 菜单补充“在规划工坊编辑”入口。
+- **地图首页默认视野优化**：`MapHomeScreen` 初始化中心优先对齐最近一条已收藏线路外接矩形中心，无收藏时回退默认北京西山中心。
+
+**验证**：`~/flutter-sdk/bin/flutter analyze --no-pub` 0 issues；`~/flutter-sdk/bin/flutter test --no-pub` **477/477** 通过（新增 8 项单测/组件测覆盖 `campSplitIndices` / `computeMultiDayEtas`、详情页多日营地拆天与持久化、规划工坊重做/地名坐标搜索/`initialRoute` 简化另存与首页跳转规划编辑）。未修改 `pubspec.yaml`/`pubspec.lock`，未 push 或触发 CI，真机验收待下次统一构建。

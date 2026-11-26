@@ -1,4 +1,4 @@
-import 'dart:async' show Timer;
+import 'dart:async' show Timer, unawaited;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -19,6 +19,7 @@ import '../../data/map/tile_sources.dart';
 import '../../data/routes/route_models.dart';
 import '../../data/routes/route_sampling.dart';
 import '../../data/settings/favorites_repository.dart';
+import '../../data/settings/route_plans_repository.dart';
 import '../../data/settings/settings_repository.dart';
 import '../../data/photos/route_photos.dart';
 import '../../data/weather/eta.dart';
@@ -117,6 +118,8 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
   /// 用户标记会更新这条线路（并保存到“我的行程”）；反向行走只是视图状态。
   late HikingRoute _base = widget.args.route;
   bool _reversed = false;
+  bool _splitByCamps = true;
+  Map<int, ({int hour, int minute})> _dayStartTimes = const {};
 
   /// 时间设置默认收起，由顶部时间标签展开（减少首屏控件）。
   bool _timeOpen = false;
@@ -159,6 +162,7 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
       _selectedNode = null;
       _foldKeys.clear(); // 新 key：折叠行回到收起状态
     });
+    _savePlan();
   }
 
   // ---- 标记（营地 / 休息点 …）----
@@ -330,9 +334,54 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
   @override
   void initState() {
     super.initState();
-    _providerId = primaryProviderId(
-      ref.read(settingsProvider).enabledProviderIds,
-      ref.read(weatherProvidersProvider),
+    final settings = ref.read(settingsProvider);
+    final providers = ref.read(weatherProvidersProvider);
+    _providerId = primaryProviderId(settings.enabledProviderIds, providers);
+    final saved = ref.read(routePlansProvider)[widget.args.route.id];
+    if (saved != null) {
+      _mode = saved.mode == 'trip' ? TimeMode.trip : TimeMode.fixed;
+      _hour = saved.fixedHour;
+      _startTime = TimeOfDay(
+        hour: saved.startHour,
+        minute: saved.startMinute,
+      );
+      _pace = saved.pace;
+      _reversed = saved.reversed;
+      _splitByCamps = saved.splitByCamps;
+      _dayStartTimes = saved.dayStartTimes;
+      final savedDate = saved.parseLocalDate();
+      final nowLocal = ref.read(weatherNowProvider)().toLocal();
+      final today = DateTime(nowLocal.year, nowLocal.month, nowLocal.day);
+      if (savedDate != null && !savedDate.isBefore(today)) {
+        _date = savedDate;
+      }
+      final pid = saved.providerId;
+      if (pid != null &&
+          settings.enabledProviderIds.contains(pid) &&
+          providers.any((p) => p.caps.providerId == pid && !p.caps.onDemandOnly)) {
+        _providerId = pid;
+      }
+    }
+  }
+
+  void _savePlan() {
+    unawaited(
+      ref.read(routePlansProvider.notifier).save(
+        widget.args.route.id,
+        SavedRoutePlan(
+          mode: _mode == TimeMode.trip ? 'trip' : 'fixed',
+          dateIso: SavedRoutePlan.formatLocalDate(_date),
+          fixedHour: _hour,
+          startHour: _startTime.hour,
+          startMinute: _startTime.minute,
+          pace: _pace,
+          reversed: _reversed,
+          splitByCamps: _splitByCamps,
+          dayStartTimes: _dayStartTimes,
+          providerId: _providerId,
+          updatedAtMs: ref.read(weatherNowProvider)().millisecondsSinceEpoch,
+        ),
+      ),
     );
   }
 
@@ -378,9 +427,20 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
       spacingKm: settings.effectiveSamplingSpacingKm,
       maxNodes: settings.effectiveMaxNodes,
     );
-    final etas = _mode == TimeMode.trip
-        ? computeEtas(nodes: nodes, startUtc: _tripStartUtc(), pace: _pace)
+    final campSplits = campSplitIndices(nodes);
+    final multiDay = _mode == TimeMode.trip
+        ? computeMultiDayEtas(
+            nodes: nodes,
+            startUtc: _tripStartUtc(),
+            pace: _pace,
+            splitByCamps: _splitByCamps,
+            dayStartTimes: _dayStartTimes,
+          )
+        : null;
+    final etas = multiDay != null
+        ? multiDay.etas
         : List<DateTime>.generate(nodes.length, (_) => _fixedUtc());
+    final stages = multiDay?.stages ?? const <TripDayStage>[];
     final (startUtc, endUtc) = _utcWindow(nodes, etas);
     final query = RouteWeatherQuery(
       routeId: route.id,
@@ -403,26 +463,54 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
       etas: etas,
     );
 
-    // 结论区需要的提示（含日落）；规则与旧版一致，只是展示位置变了。
+    // 结论区需要的提示（含日落）；多日行程按各天预计终点和出发日分别判定。
     final tripMode = _mode == TimeMode.trip && etas.isNotEmpty;
-    final sunset = tripMode && rows.isNotEmpty
-        ? departureDaySunset(
-            point: rows.last.point,
-            longitude: rows.last.node.pos.longitude,
-            startUtc: etas.first,
-          )
-        : null;
-    final sunsetWarn = sunset != null
-        ? sunsetHint(sunsetUtc: sunset, finishEtaUtc: etas.last)
-        : null;
+    DateTime? sunset;
+    WxHint? sunsetWarn;
+    int? nightFrom;
+    if (tripMode && rows.isNotEmpty) {
+      if (stages.length > 1) {
+        for (var s = 0; s < stages.length; s++) {
+          final st = stages[s];
+          final stSunset = departureDaySunset(
+            point: rows[st.endNodeIndex].point,
+            longitude: rows[st.endNodeIndex].node.pos.longitude,
+            startUtc: st.departureUtc,
+          );
+          if (stSunset == null) continue;
+          sunset ??= stSunset;
+          sunsetWarn ??= sunsetHint(
+            sunsetUtc: stSunset,
+            finishEtaUtc: st.arrivalUtc,
+          );
+          final firstCheckIdx = s == 0
+              ? st.startNodeIndex
+              : st.startNodeIndex + 1;
+          for (var i = firstCheckIdx; i <= st.endNodeIndex; i++) {
+            if (etas[i].isAfter(stSunset)) {
+              nightFrom ??= i;
+              break;
+            }
+          }
+        }
+      } else {
+        sunset = departureDaySunset(
+          point: rows.last.point,
+          longitude: rows.last.node.pos.longitude,
+          startUtc: etas.first,
+        );
+        sunsetWarn = sunset != null
+            ? sunsetHint(sunsetUtc: sunset, finishEtaUtc: etas.last)
+            : null;
+        nightFrom = sunset == null
+            ? null
+            : etas.indexWhere((e) => e.isAfter(sunset!));
+      }
+    }
     final hints = <WxHint>[
       ...computeHints(entries: rowsToEntries(rows)),
       ?sunsetWarn,
     ];
-    // 山脊天气带：行程模式标出预计到达时刻与日落后的路段。
-    final nightFrom = sunset == null
-        ? null
-        : etas.indexWhere((e) => e.isAfter(sunset));
 
     return Scaffold(
       appBar: AppBar(
@@ -454,25 +542,33 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
           IconButton(
             icon: const Icon(Icons.download_for_offline_outlined),
             tooltip: S.detailDownloadOffline,
-            onPressed: () => context.push(
-              '/offline/new',
-              extra: OfflineDownloadArgs(
-                providerId: _providerId,
-                plan: OfflineTripPlan(
-                  route: route,
-                  nodes: List.unmodifiable(nodes),
-                  nodeTimesUtc: List.unmodifiable(etas),
-                  mode: _mode == TimeMode.trip
-                      ? OfflineTimeMode.trip
-                      : OfflineTimeMode.fixed,
-                  reversed: _reversed,
-                  selectedTimeUtc: query.fixedUtc,
-                  pace: _pace,
-                  startUtc: utcHour(startUtc),
-                  endUtc: utcHour(startUtc).add(const Duration(hours: 72)),
+            onPressed: () {
+              final offlineMode = _mode == TimeMode.trip
+                  ? OfflineTimeMode.trip
+                  : OfflineTimeMode.fixed;
+              final offlineStart = offlinePlanStartUtc(
+                mode: offlineMode,
+                windowStartUtc: startUtc,
+                nowUtc: ref.read(weatherNowProvider)(),
+              );
+              context.push(
+                '/offline/new',
+                extra: OfflineDownloadArgs(
+                  providerId: _providerId,
+                  plan: OfflineTripPlan(
+                    route: route,
+                    nodes: List.unmodifiable(nodes),
+                    nodeTimesUtc: List.unmodifiable(etas),
+                    mode: offlineMode,
+                    reversed: _reversed,
+                    selectedTimeUtc: query.fixedUtc,
+                    pace: _pace,
+                    startUtc: offlineStart,
+                    endUtc: offlineStart.add(const Duration(hours: 72)),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
           IconButton(
             icon: Icon(
@@ -481,7 +577,24 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
                   : Icons.star_border,
             ),
             tooltip: S.favorites,
-            onPressed: () => ref.read(favoritesProvider.notifier).toggle(_base),
+            onPressed: () async {
+              final notifier = ref.read(favoritesProvider.notifier);
+              final wasFav = notifier.isFavorite(_base.id);
+              await notifier.toggle(_base);
+              if (wasFav && context.mounted) {
+                ScaffoldMessenger.of(context)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      content: const Text(S.tripsRemovedUndo),
+                      action: SnackBarAction(
+                        label: S.undo,
+                        onPressed: () => notifier.add(_base),
+                      ),
+                    ),
+                  );
+              }
+            },
           ),
         ],
       ),
@@ -495,26 +608,60 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
             timeOpen: _timeOpen,
             onToggleTime: () => setState(() => _timeOpen = !_timeOpen),
             providerId: _providerId,
-            onSelectProvider: (id) => setState(() => _providerId = id),
+            onSelectProvider: (id) {
+              setState(() => _providerId = id);
+              _savePlan();
+            },
             onCompare: () => _showNodeSheet(rows, settings),
           ),
           if (_timeOpen)
             _TimeControlsCard(
               mode: _mode,
-              onMode: (m) => setState(() => _mode = m),
+              onMode: (m) {
+                setState(() => _mode = m);
+                _savePlan();
+              },
               date: _date,
-              onDate: (d) => setState(() => _date = d),
+              onDate: (d) {
+                setState(() => _date = d);
+                _savePlan();
+              },
               hour: _hour,
               previewHour: _previewHour,
               onHourPreview: (h) => setState(() => _previewHour = h),
-              onHourCommit: (h) => setState(() {
-                _hour = h;
-                _previewHour = null;
-              }),
+              onHourCommit: (h) {
+                setState(() {
+                  _hour = h;
+                  _previewHour = null;
+                });
+                _savePlan();
+              },
               startTime: _startTime,
-              onStartTime: (t) => setState(() => _startTime = t),
+              onStartTime: (t) {
+                setState(() => _startTime = t);
+                _savePlan();
+              },
               pace: _pace,
-              onPace: (p) => setState(() => _pace = p),
+              onPace: (p) {
+                setState(() => _pace = p);
+                _savePlan();
+              },
+              campCount: campSplits.length,
+              splitByCamps: _splitByCamps,
+              onSplitByCamps: (v) {
+                setState(() => _splitByCamps = v);
+                _savePlan();
+              },
+              dayStartTimes: _dayStartTimes,
+              onDayStartTime: (day, t) {
+                setState(() {
+                  _dayStartTimes = Map.unmodifiable({
+                    ..._dayStartTimes,
+                    day: (hour: t.hour, minute: t.minute),
+                  });
+                });
+                _savePlan();
+              },
             ),
           if (bundleAsync.value != null)
             WeatherCacheNotice(result: bundleAsync.value!.result),
@@ -535,7 +682,12 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
               onShowHints: () => _showHints(hints),
               onDepartures: () => _openDepartures(route, nodes),
               modeLabel: tripMode
-                  ? S.detailModeTrip(_clock(etas.first), _clock(etas.last))
+                  ? (stages.length > 1
+                        ? S.detailModeMultiDay(stages.length)
+                        : S.detailModeTrip(
+                            _clock(etas.first),
+                            _clock(etas.last),
+                          ))
                   : S.detailModeFixed(_clock(query.fixedUtc)),
             ),
           if (!bundleAsync.hasError && rows.isNotEmpty) ...[
@@ -590,6 +742,7 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
             route,
             query,
             sunsetKnown: sunset != null,
+            stages: stages,
           ),
         ],
       ),
@@ -708,11 +861,14 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
   }
 
   /// 从固定时刻切到行程模式（同一天，默认出发时刻），并展开时间设置方便改出发时间。
-  void _switchToTrip() => setState(() {
-    _mode = TimeMode.trip;
-    _timeOpen = true;
-    _selectedNode = null;
-  });
+  void _switchToTrip() {
+    setState(() {
+      _mode = TimeMode.trip;
+      _timeOpen = true;
+      _selectedNode = null;
+    });
+    _savePlan();
+  }
 
   /// 顶部时间标签：固定时刻显示“固定 M/d HH:00”，行程模式显示“出发 M/d HH:mm”（设备时区）。
   String _timeChipLabel(DateTime utc) {
@@ -742,6 +898,7 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
         _providerId = selected.providerId;
         _selectedNode = null;
       });
+      _savePlan();
     }
   }
 
@@ -792,6 +949,7 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
     HikingRoute route,
     RouteWeatherQuery query, {
     required bool sunsetKnown,
+    List<TripDayStage> stages = const [],
   }) {
     final provider = ref
         .read(weatherProvidersProvider)
@@ -834,7 +992,9 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
       return [
         ErrorCard(
           title: S.detailSourceFailed(provider.caps.displayName),
-          detail: S.detailSourceFailedDetail(err.toString()),
+          detail: S.detailSourceFailedDetail(
+            err == null ? S.fetchErrorFailed : fetchErrorText(err),
+          ),
           onRetry: () => ref.invalidate(
             detailWeatherProvider(DetailFetchKey(nodes: nodes, query: query)),
           ),
@@ -852,7 +1012,9 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
       if (!route.analysisPath.coversAllSegments) S.multiSegmentNote,
       if (_reversed) S.reversedNote,
       if (route.origin == RouteOrigin.planet) S.legacyCatalogueElevationNote,
+      if (tripMode && stages.length > 1) S.detailMultiDayNote,
       if (tripMode &&
+          stages.length <= 1 &&
           etas.length > 1 &&
           etas.last.difference(etas.first) > const Duration(hours: 12))
         S.longTripNote,
@@ -874,12 +1036,43 @@ class _RouteDetailScreenState extends ConsumerState<RouteDetailScreen> {
       },
     );
 
+    final multiDay = stages.length > 1;
+    final stageAfterCamp = <int, TripDayStage>{
+      if (multiDay)
+        for (var s = 1; s < stages.length; s++)
+          stages[s].startNodeIndex: stages[s],
+    };
+
+    Widget dayBanner(TripDayStage st) => Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 4),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          S.detailDayHeader(
+            st.dayNumber,
+            _clock(st.departureUtc),
+            st.campName,
+          ),
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+
     return [
       const SizedBox(height: 4),
       Text(S.weatherAlongRoute, style: Theme.of(context).textTheme.titleSmall),
       const SizedBox(height: Space.sm),
+      if (multiDay) dayBanner(stages.first),
       for (final e in timeline) ...[
         tile(e.index),
+        if (stageAfterCamp[e.index] case final nextStage?) dayBanner(nextStage),
         if (e.folded.isNotEmpty)
           _FoldedRun(
             key: _foldKeys.putIfAbsent(e.index, GlobalKey.new),

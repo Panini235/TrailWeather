@@ -1,16 +1,23 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:trailweather/data/routes/route_models.dart';
 import 'package:trailweather/data/routes/route_sampling.dart';
 import 'package:trailweather/data/weather/eta.dart';
 
-RouteNode _node(double distKm, double? ele, {String? label, int idx = 0}) =>
-    RouteNode(
-      pointIndex: idx,
-      pos: LatLng(0, distKm / 111),
-      elevationM: ele,
-      distFromStartM: distKm * 1000,
-      label: label,
-    );
+RouteNode _node(
+  double distKm,
+  double? ele, {
+  String? label,
+  int idx = 0,
+  RouteWaypoint? waypoint,
+}) => RouteNode(
+  pointIndex: idx,
+  pos: LatLng(0, distKm / 111),
+  elevationM: ele,
+  distFromStartM: distKm * 1000,
+  label: label,
+  waypoint: waypoint,
+);
 
 void main() {
   group('computeEtas', () {
@@ -158,6 +165,77 @@ void main() {
         ),
         isEmpty,
       );
+    });
+  });
+
+  group('computeMultiDayEtas', () {
+    RouteWaypoint campWp(String name) => RouteWaypoint(
+      name: name,
+      point: const LatLng(0, 0),
+      type: WaypointType.camp,
+    );
+
+    test('campSplitIndices 仅返回中间营地，忽略起终点', () {
+      final nodes = [
+        _node(0, 100, idx: 0, waypoint: campWp('起点营地')),
+        _node(5, 200, idx: 1),
+        _node(10, 300, idx: 2, waypoint: campWp('山脊营地')),
+        _node(15, 100, idx: 3, waypoint: campWp('终点营地')),
+      ];
+      expect(campSplitIndices(nodes), [2]);
+    });
+
+    test('按中间营地拆分两天并独立按次日出发时刻起算', () {
+      final nodes = [
+        _node(0, 100, idx: 0),
+        _node(4, 100, idx: 1, label: '一号营地', waypoint: campWp('一号营地')),
+        _node(8, 100, idx: 2),
+      ];
+      // UTC+8 本地 2026-10-13 08:00 = UTC 00:00
+      final day1StartUtc = DateTime.utc(2026, 10, 13, 0, 0);
+      const pace = PaceConfig(
+        speedKmh: 4,
+        ascentMinPer100m: 0,
+        descentMinPer100m: 0,
+      );
+      final res = computeMultiDayEtas(
+        nodes: nodes,
+        startUtc: day1StartUtc,
+        pace: pace,
+        dayStartTimes: const {2: (hour: 6, minute: 30)},
+        tzOffsetSeconds: 8 * 3600,
+      );
+      expect(res.stages.length, 2);
+      // 第 1 天：1 小时到达营地（本地 09:00 = UTC 01:00）
+      expect(res.stages[0].dayNumber, 1);
+      expect(res.stages[0].campName, '一号营地');
+      expect(res.etas[1], DateTime.utc(2026, 10, 13, 1, 0));
+      // 第 2 天：本地 2026-10-14 06:30（UTC 2026-10-13 22:30）出发，1 小时后到达终点
+      expect(res.stages[1].dayNumber, 2);
+      expect(res.stages[1].departureUtc, DateTime.utc(2026, 10, 13, 22, 30));
+      expect(res.etas[2], DateTime.utc(2026, 10, 13, 23, 30));
+    });
+
+    test('关闭 splitByCamps 时退化为单日连续计算', () {
+      final nodes = [
+        _node(0, 100, idx: 0),
+        _node(4, 100, idx: 1, waypoint: campWp('营地')),
+        _node(8, 100, idx: 2),
+      ];
+      final startUtc = DateTime.utc(2026, 10, 13, 0, 0);
+      const pace = PaceConfig(
+        speedKmh: 4,
+        ascentMinPer100m: 0,
+        descentMinPer100m: 0,
+      );
+      final res = computeMultiDayEtas(
+        nodes: nodes,
+        startUtc: startUtc,
+        pace: pace,
+        splitByCamps: false,
+      );
+      expect(res.stages.length, 1);
+      expect(res.etas, computeEtas(nodes: nodes, startUtc: startUtc, pace: pace));
     });
   });
 }

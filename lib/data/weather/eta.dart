@@ -1,3 +1,4 @@
+import '../../data/routes/route_models.dart';
 import '../../data/routes/route_sampling.dart';
 
 /// 徒步配速模型（可配置、假设透明）。
@@ -79,4 +80,152 @@ List<DateTime> computeEtas({
     );
   }
   return out;
+}
+
+/// 找出可作为多日营地分界的中间营地节点索引（不含起终点）。
+List<int> campSplitIndices(List<RouteNode> nodes) {
+  if (nodes.length < 3) return const [];
+  final out = <int>[];
+  for (var i = 1; i < nodes.length - 1; i++) {
+    if (nodes[i].waypoint?.type == WaypointType.camp) {
+      out.add(i);
+    }
+  }
+  return out;
+}
+
+/// 多日行程中的单日阶段信息（按营地分天时的估算摘要）。
+class TripDayStage {
+  const TripDayStage({
+    required this.dayNumber,
+    required this.startNodeIndex,
+    required this.endNodeIndex,
+    required this.departureUtc,
+    required this.arrivalUtc,
+    this.campName,
+  });
+
+  /// 从 1 开始的天数序号。
+  final int dayNumber;
+
+  /// 本日在 `nodes` 中的起始节点索引（第 2 天起为上一天营地所在索引）。
+  final int startNodeIndex;
+
+  /// 本日在 `nodes` 中的结束节点索引（含）。
+  final int endNodeIndex;
+
+  /// 本日出发时间（UTC，估算基准）。
+  final DateTime departureUtc;
+
+  /// 本日预计到达本段终点（营地或全线终点）的时间（UTC）。
+  final DateTime arrivalUtc;
+
+  /// 本日终点的营地名称（若有且非全线终点）。
+  final String? campName;
+}
+
+/// 多日分段 ETA 计算结果。
+class MultiDayEtaResult {
+  const MultiDayEtaResult({
+    required this.etas,
+    required this.stages,
+  });
+
+  /// 与输入 `nodes` 一一对应的预计到达时间（UTC）。
+  final List<DateTime> etas;
+
+  /// 按营地拆分后的各天行程阶段（未拆天时仅 1 个阶段）。
+  final List<TripDayStage> stages;
+}
+
+/// 按中间营地航点分段计算多日行程 ETA（UTC）。
+///
+/// 规则：
+/// - 若 `splitByCamps` 为 false 或没有中间营地，退化为单日 [computeEtas]；
+/// - 营地节点记录前一日的预计到达时间；次日从该营地的海拔与累计距离重新起算；
+/// - 若当天出发时间早于前一晚到达营地的时间，自动顺延到同一本地日或次日，保证时间单调递增；
+/// - 全部时间计算保持 UTC，按线路 `tzOffsetSeconds` 换算“次日 HH:mm”。
+MultiDayEtaResult computeMultiDayEtas({
+  required List<RouteNode> nodes,
+  required DateTime startUtc,
+  PaceConfig pace = PaceConfig.defaults,
+  bool splitByCamps = true,
+  Map<int, ({int hour, int minute})> dayStartTimes = const {},
+  int tzOffsetSeconds = 8 * 3600,
+  ({int hour, int minute}) defaultNextDayStart = (hour: 7, minute: 0),
+}) {
+  if (nodes.isEmpty) {
+    return const MultiDayEtaResult(etas: [], stages: []);
+  }
+  final splits = splitByCamps ? campSplitIndices(nodes) : const <int>[];
+  if (splits.isEmpty) {
+    final etas = computeEtas(nodes: nodes, startUtc: startUtc, pace: pace);
+    return MultiDayEtaResult(
+      etas: etas,
+      stages: [
+        TripDayStage(
+          dayNumber: 1,
+          startNodeIndex: 0,
+          endNodeIndex: nodes.length - 1,
+          departureUtc: startUtc,
+          arrivalUtc: etas.last,
+        ),
+      ],
+    );
+  }
+
+  final boundaries = [0, ...splits, nodes.length - 1];
+  final etas = List<DateTime>.filled(nodes.length, startUtc);
+  final stages = <TripDayStage>[];
+  var currentStartUtc = startUtc;
+
+  for (var s = 0; s < boundaries.length - 1; s++) {
+    final dayNumber = s + 1;
+    final fromIdx = boundaries[s];
+    final toIdx = boundaries[s + 1];
+    if (s > 0) {
+      final prevArrivalUtc = etas[fromIdx];
+      final pref = dayStartTimes[dayNumber] ?? defaultNextDayStart;
+      final localPrev = prevArrivalUtc.add(Duration(seconds: tzOffsetSeconds));
+      var nextLocal = DateTime.utc(
+        localPrev.year,
+        localPrev.month,
+        localPrev.day + 1,
+        pref.hour,
+        pref.minute,
+      );
+      if (!nextLocal.isAfter(localPrev)) {
+        nextLocal = nextLocal.add(const Duration(days: 1));
+      }
+      currentStartUtc = nextLocal.subtract(Duration(seconds: tzOffsetSeconds));
+    }
+
+    final sliceNodes = nodes.sublist(fromIdx, toIdx + 1);
+    // 营地节点自身保留前一晚的预计到达时间；若最后一段以营地结束不会进入这里。
+    final sliceEtas = computeEtas(
+      nodes: sliceNodes,
+      startUtc: currentStartUtc,
+      pace: pace,
+    );
+    for (var k = 0; k < sliceEtas.length; k++) {
+      if (k == 0 && s > 0) continue;
+      etas[fromIdx + k] = sliceEtas[k];
+    }
+
+    final endNode = nodes[toIdx];
+    stages.add(
+      TripDayStage(
+        dayNumber: dayNumber,
+        startNodeIndex: fromIdx,
+        endNodeIndex: toIdx,
+        departureUtc: currentStartUtc,
+        arrivalUtc: sliceEtas.last,
+        campName: s < boundaries.length - 2
+            ? endNode.waypoint?.name ?? endNode.label
+            : null,
+      ),
+    );
+  }
+
+  return MultiDayEtaResult(etas: etas, stages: stages);
 }

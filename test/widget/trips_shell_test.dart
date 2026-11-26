@@ -10,13 +10,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trailweather/app.dart';
 import 'package:trailweather/data/app_providers.dart';
 import 'package:trailweather/data/location/location_service.dart';
+import 'package:trailweather/data/offline/offline_providers.dart';
+import 'package:trailweather/data/offline/offline_repository.dart';
+import 'package:trailweather/data/offline/offline_trip.dart';
 import 'package:trailweather/data/routes/incoming_file_source.dart';
 import 'package:trailweather/data/routes/route_models.dart';
 import 'package:trailweather/data/settings/favorites_repository.dart';
 import 'package:trailweather/data/settings/settings_repository.dart';
+import 'package:trailweather/data/weather/weather_models.dart';
+import 'package:trailweather/data/weather/weather_repository.dart';
 import 'package:trailweather/ui/strings.dart';
 import 'package:trailweather/ui/onboarding/onboarding_screen.dart';
 import 'package:trailweather/ui/settings/settings_screen.dart';
+
+import '../support/offline_fixtures.dart';
 
 class _DeniedLocationService implements LocationService {
   @override
@@ -279,5 +286,75 @@ void main() {
     await _settleIsolate(tester);
     expect(find.textContaining('无法导入 b.bin'), findsOneWidget);
     expect(find.text(S.emptyTripsTitle), findsOneWidget);
+  });
+
+  testWidgets('行程菜单可重命名线路；离线卡片显示包数量与过期数量', (tester) async {
+    final prefs = await _prefs(trips: [_trip('t1', '原始线路名')]);
+    final plan = offlinePlan();
+    final staleTrip = OfflineTrip(
+      id: 'o1',
+      plan: plan,
+      bundle: RouteWeatherBundle(
+        result: WxSourceResult(
+          providerId: 'open-meteo:best_match',
+          points: const [],
+          fetchedAtUtc: DateTime.utc(2026, 10, 16, 0),
+          cachedAtUtc: DateTime.utc(2026, 10, 16, 0),
+          fromCache: false,
+          stale: false,
+        ),
+        nodeQueryIndex: List.filled(plan.nodes.length, 0),
+      ),
+      queryPoints: [plan.nodes.first.pos],
+      sourceName: 'Open-Meteo',
+      freshFor: const Duration(minutes: 30),
+      savedAtUtc: DateTime.utc(2026, 10, 16, 0),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          prefsProvider.overrideWithValue(prefs),
+          locationServiceProvider.overrideWithValue(_DeniedLocationService()),
+          sampleRoutesProvider.overrideWith((ref) async => const []),
+          incomingFileSourceProvider.overrideWithValue(const NoIncomingFiles()),
+          weatherNowProvider.overrideWithValue(
+            () => DateTime.utc(2026, 10, 16, 2),
+          ),
+          offlineEntriesProvider.overrideWith(
+            (_) async => [OfflineEntry(id: 'o1', trip: staleTrip)],
+          ),
+        ],
+        child: const TrailWeatherApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(S.tripsOfflineStatus(1, 1)), findsOneWidget);
+    await tester.tap(find.byTooltip(S.more));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(S.tripsRename));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '重命名后的线路');
+    await tester.tap(find.widgetWithText(FilledButton, S.save));
+    await tester.pumpAndSettle();
+
+    expect(find.text('重命名后的线路'), findsOneWidget);
+    expect(find.text('原始线路名'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('行程菜单可跳转规划工坊编辑现有线路', (tester) async {
+    final prefs = await _prefs(trips: [_trip('t-edit', '待编辑轨迹')]);
+    await _pumpApp(tester, prefs);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip(S.more));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(S.tripsEditInPlanner));
+    await tester.pumpAndSettle();
+
+    expect(find.text(S.plannerEditTitle), findsOneWidget);
+    expect(find.textContaining('2 点 / 0 航点'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

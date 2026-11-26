@@ -8,6 +8,9 @@ void main() {
     expect(Units.cToF(-40), -40);
     expect(Units.temp(25.4, imperial: false), '25°C');
     expect(Units.temp(25.4, imperial: true), '78°F');
+    expect(Units.temp(-0.2, imperial: false), '0°C');
+    expect(Units.temp(-0.04, imperial: false, digits: 1), '0.0°C');
+    expect(Units.temp(-17.8, imperial: true), '0°F');
   });
 
   test('风速换算', () {
@@ -26,6 +29,10 @@ void main() {
     expect(Units.distanceKm(12.34, imperial: false), '12.3 km');
     expect(Units.distanceKm(12.34, imperial: true), '7.7 mi');
     expect(Units.elevationM(1500, imperial: true), '4921 ft');
+    expect(Units.snowfallCmPerH(2.5, imperial: false), '2.5 cm/h');
+    expect(Units.snowfallCmPerH(2.54, imperial: true), '1.00 in/h');
+    expect(Units.snowDepthM(0.25, imperial: false), '25 cm');
+    expect(Units.snowDepthM(0.254, imperial: true), '10.0 in');
   });
 
   test('风向十六方位', () {

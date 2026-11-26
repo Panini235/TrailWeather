@@ -5,14 +5,35 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trailweather/data/app_providers.dart';
+import 'package:trailweather/data/geocode.dart';
+import 'package:trailweather/data/routes/route_models.dart';
 import 'package:trailweather/data/settings/settings_repository.dart';
 import 'package:trailweather/data/terrain/dem.dart';
 import 'package:trailweather/ui/planner/route_planner_screen.dart';
 import 'package:trailweather/ui/strings.dart';
 
 import '../unit/terrain_test.dart' show gridOf, terrariumRgba;
+
+class _FakeGeocodeService implements GeocodeService {
+  @override
+  Future<List<PlaceSuggestion>> search(
+    String query, {
+    String language = 'zh',
+    int count = 8,
+  }) async => [
+    const PlaceSuggestion(
+      name: '香山公园',
+      admin: '海淀区',
+      country: '中国',
+      lat: 39.991,
+      lon: 116.188,
+      timezone: 'Asia/Shanghai',
+    ),
+  ];
+}
 
 /// 替身高程：全局自西向东每像素升 0.5 m（跨瓦片连续，向东走一直上坡）。
 /// 下载替身把瓦片列号放进字节里，解码替身据此拼出连续的坡面。
@@ -27,7 +48,12 @@ DemService _fakeDem() => DemService(
   },
 );
 
-Future<void> _pump(WidgetTester tester, DemService dem) async {
+Future<void> _pump(
+  WidgetTester tester,
+  DemService dem, {
+  HikingRoute? initialRoute,
+  GeocodeService? geocode,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   await tester.pumpWidget(
@@ -35,8 +61,11 @@ Future<void> _pump(WidgetTester tester, DemService dem) async {
       overrides: [
         prefsProvider.overrideWithValue(prefs),
         demServiceProvider.overrideWithValue(dem),
+        if (geocode != null) geocodeServiceProvider.overrideWithValue(geocode),
       ],
-      child: const MaterialApp(home: RoutePlannerScreen()),
+      child: MaterialApp(
+        home: RoutePlannerScreen(initialRoute: initialRoute),
+      ),
     ),
   );
   await tester.pump();
@@ -208,5 +237,90 @@ void main() {
       tester.getCenter(find.byKey(const ValueKey('vertex-1'))).dy,
       closeTo(220, 3),
     );
+  });
+
+  testWidgets('重做按钮恢复撤销的点，并在新编辑后清空重做栈', (tester) async {
+    final dem = _fakeDem();
+    addTearDown(dem.dispose);
+    await _pump(tester, dem);
+
+    await _tapMap(tester, const Offset(250, 300));
+    await _tapMap(tester, const Offset(400, 300));
+    await _tapMap(tester, const Offset(550, 300));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('3 点 / 0 航点'), findsOneWidget);
+
+    await tester.tap(find.byTooltip(S.plannerUndo));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2 点 / 0 航点'), findsOneWidget);
+
+    await tester.tap(find.byTooltip(S.plannerRedo));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('3 点 / 0 航点'), findsOneWidget);
+
+    // 再撤销后做一次新操作，重做按钮应变为不可用
+    await tester.tap(find.byTooltip(S.plannerUndo));
+    await tester.pumpAndSettle();
+    await _tapMap(tester, const Offset(350, 350));
+    await tester.pumpAndSettle();
+    final redoBtn = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.redo),
+    );
+    expect(redoBtn.onPressed, isNull);
+  });
+
+  testWidgets('地点与坐标搜索面板支持地名搜索和经纬度直达', (tester) async {
+    final dem = _fakeDem();
+    addTearDown(dem.dispose);
+    await _pump(tester, dem, geocode: _FakeGeocodeService());
+
+    await tester.tap(find.byTooltip(S.plannerSearchLocation));
+    await tester.pumpAndSettle();
+    expect(find.text(S.plannerSearchLocation), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '39.99, 116.17');
+    await tester.pump();
+    expect(find.textContaining('39.9900'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '香山');
+    await tester.tap(find.byIcon(Icons.arrow_forward));
+    await tester.pumpAndSettle();
+    expect(find.text('香山公园'), findsOneWidget);
+    await tester.tap(find.text('香山公园'));
+    await tester.pumpAndSettle();
+    expect(find.text('香山公园'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('传入 initialRoute：标题为编辑模式、密集轨迹自动简化并支持另存副本选项', (
+    tester,
+  ) async {
+    final dem = _fakeDem();
+    addTearDown(dem.dispose);
+    final denseRoute = HikingRoute(
+      id: 'dense-edit-id',
+      name: '西山大环线',
+      origin: RouteOrigin.import,
+      segments: [
+        [
+          for (var i = 0; i < 150; i++)
+            LatLng(39.98 + i * 0.0002, 116.16 + (i.isEven ? 0.0003 : 0.0)),
+        ],
+      ],
+      elevationsM: List.filled(150, null),
+      sourceName: '导入',
+    );
+    await _pump(tester, dem, initialRoute: denseRoute);
+    await tester.pumpAndSettle();
+
+    expect(find.text(S.plannerEditTitle), findsOneWidget);
+    expect(find.textContaining('已简化为'), findsOneWidget);
+
+    await tester.tap(find.text(S.plannerFinish));
+    await tester.pumpAndSettle();
+    expect(find.text(S.plannerSaveAsCopy), findsOneWidget);
+    await tester.tap(find.text(S.cancel));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 }

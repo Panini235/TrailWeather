@@ -15,6 +15,20 @@ DateTime utcHour(DateTime t) {
   return DateTime.utc(u.year, u.month, u.day, u.hour);
 }
 
+/// 离线行程包的默认起始整点：固定时刻模式不早于当前整点（避免东八区 00:00–07:59 必然缺失，T-195）。
+DateTime offlinePlanStartUtc({
+  required OfflineTimeMode mode,
+  required DateTime windowStartUtc,
+  required DateTime nowUtc,
+}) {
+  final start = utcHour(windowStartUtc);
+  if (mode == OfflineTimeMode.fixed) {
+    final currentHour = utcHour(nowUtc);
+    if (start.isBefore(currentHour)) return currentHour;
+  }
+  return start;
+}
+
 enum OfflineTimeMode { fixed, trip }
 
 /// 下载时的计划快照；route 本身已按选择的行走方向排列。

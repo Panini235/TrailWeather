@@ -26,6 +26,7 @@ abstract final class S {
   // 通用
   static const ok = '确定';
   static const cancel = '取消';
+  static const undo = '撤销';
   static const retry = '重试';
   static const refresh = '刷新';
   static const close = '关闭';
@@ -94,6 +95,7 @@ abstract final class S {
   static const locationDenied = '未获得定位权限。你仍可手动点选地图查询天气。';
   static const locationSettings = '打开设置';
   static const tapMapWeatherHint = '点击地图任意位置可查看该点附近天气';
+  static const dismissHint = '关闭提示';
   static const routeListTitle = '本区域线路';
   static const osmFetchFail = 'OpenStreetMap 线路服务暂不可用，可稍后重试或查看本地线路。';
   static const listButton = '线路列表';
@@ -602,6 +604,17 @@ abstract final class S {
   static String tripsDeleteTitle(String name) => '删除“$name”？';
   static const tripsOfflineTitle = '离线行程包';
   static const tripsOfflineSubtitle = '查看已保存的线路与预报';
+  static String tripsOfflineStatus(int count, int stale) => stale > 0
+      ? '已保存 $count 个离线包 · $stale 个需更新'
+      : '已保存 $count 个离线包 · 断网可直接查看';
+  static const tripsSearchHint = '搜索已保存的线路';
+  static const tripsClearSearch = '清空搜索';
+  static const tripsNoMatches = '没有匹配的线路';
+  static const tripsRename = '重命名';
+  static const tripsRenameTitle = '重命名线路';
+  static const tripsRenameLabel = '线路名称';
+  static const tripsExportTrack = '导出轨迹 (GPX / KML)';
+  static const tripsRemovedUndo = '已从“我的行程”移除';
   // 启动失败页
   static String startupDiagnostics(String version, String error) =>
       '版本：$version\n错误：$error';
@@ -827,6 +840,14 @@ abstract final class S {
   static const settingsExport = '导出我的线路数据';
   static const settingsExportHint = '收藏与导入线路导出为 JSON 文本（本地操作，不上传）';
   static const settingsExportDone = '导出数据（已复制到剪贴板）';
+  static const settingsImportBackup = '导入我的线路数据（恢复备份）';
+  static const settingsImportBackupHint = '从之前导出的 JSON 文本恢复收藏与标记';
+  static const settingsImportBackupDialogTitle = '恢复线路备份 (JSON)';
+  static const settingsImportBackupInputHint = '粘贴之前导出的 JSON 数组文本…';
+  static const settingsImportBackupPaste = '从剪贴板粘贴';
+  static const settingsImportBackupAction = '导入并合并';
+  static String settingsImportBackupSuccess(int count) => '已导入或更新 $count 条线路';
+  static const settingsImportBackupInvalid = 'JSON 格式无效或不包含有效线路数据';
   static String settingsCapabilityDetails({
     required String vendor,
     required String model,
@@ -984,7 +1005,7 @@ abstract final class S {
   static String detailMoreHints(int n) => '  等 $n 项提示';
   static String detailStopMinutes(int min) => '停留 $min 分钟';
   static const detailNoResolution = '来源未提供空间分辨率，位置颗粒度未确认';
-  static String detailModelRunLine(String time) => '\n起报/发布：$time UTC';
+  static String detailModelRunLine(String time) => '\n起报/发布：$time';
   static String detailSourceElevLine(String m) =>
       '\n来源使用海拔（模型地形）：$m m；轨迹海拔见各节点（两者是不同数据）';
   static const detailFullProvenance = '查看完整溯源信息';
@@ -1145,4 +1166,29 @@ abstract final class S {
   static const shareNoClearDeparture = '所列时段内没有“未触发阈值且信息完整”的出发时刻。';
   static String shareEarliestClear(String stamp) => '最早未触发阈值的出发：$stamp';
   static const shareDepartureDisclaimer = '颜色只表示阈值结果，非安全评分；预报非实测，官方预警与日出未接入。';
+
+  // 多日营地分段（估算）
+  static const detailSplitByCamps = '按营地拆成多日行程';
+  static String detailSplitByCampsHint(int camps) =>
+      '沿途含 $camps 个营地航点，分天推算各日出发与到达（估算）';
+  static String detailDayChip(int day, String hhmm) => '第$day天 $hhmm';
+  static String detailDayHeader(int day, String hhmm, String? campName) =>
+      campName == null
+      ? '第 $day 天 · 约 $hhmm 出发（估算）'
+      : '第 $day 天 · 约 $hhmm 出发 · 止于 $campName（估算）';
+  static String detailModeMultiDay(int days) => '$days 日分段估算';
+  static const detailMultiDayNote =
+      '多日行程已按营地拆天，次日起从前一晚营地重新按出发时刻推算（均为配速估算）。';
+
+  // 规划工坊进阶与编辑
+  static const plannerRedo = '重做';
+  static const plannerSearchLocation = '搜索地点或坐标';
+  static const plannerSearchHint = '输入地名或经纬度（如 39.99, 116.17）';
+  static const plannerSearchEmpty = '未找到匹配地点或坐标';
+  static const plannerSearchFailed = '地点搜索失败，请检查网络或改输经纬度';
+  static const plannerEditTitle = '编辑线路';
+  static const plannerSaveAsCopy = '另存为新线路';
+  static String plannerSimplifiedForEdit(int orig, int kept) =>
+      '原轨迹共 $orig 点，已简化为 $kept 个可编辑控制点';
+  static const tripsEditInPlanner = '在规划工坊编辑';
 }

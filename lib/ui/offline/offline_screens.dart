@@ -4,13 +4,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/units.dart';
 import '../../data/app_providers.dart';
 import '../../data/offline/offline_providers.dart';
 import '../../data/offline/offline_repository.dart';
 import '../../data/offline/offline_trip.dart';
 import '../../data/settings/settings_repository.dart';
+import '../../data/weather/risk_rules.dart';
 import '../../data/weather/weather_models.dart';
+import '../detail/detail_state.dart';
+import '../detail/layering_card.dart';
+import '../detail/meteogram.dart';
+import '../detail/ridge_band.dart';
 import '../detail/weather_cells.dart';
+import '../tokens.dart';
 import '../weather_refresh_clock.dart';
 import '../widgets/common.dart';
 import 'route_schematic.dart';
@@ -286,6 +293,7 @@ class OfflineTripScreen extends ConsumerStatefulWidget {
 class _OfflineTripScreenState extends ConsumerState<OfflineTripScreen> {
   late final WeatherRefreshClock _clock;
   int? _hour;
+  int? _selectedNode;
   bool _usePlan = false;
   bool _updating = false;
   String? _updateMessage;
@@ -363,6 +371,30 @@ class _OfflineTripScreenState extends ConsumerState<OfflineTripScreen> {
     final selectedHour = (_hour ?? suggested.difference(plan.startUtc).inHours)
         .clamp(0, plan.hourCount - 1);
     final selected = plan.startUtc.add(Duration(hours: selectedHour));
+    final rows = [
+      for (var i = 0; i < plan.nodes.length; i++)
+        () {
+          final t = _usePlan ? plan.nodeTimesUtc[i] : selected;
+          final inWindow =
+              !t.isBefore(plan.startUtc) && t.isBefore(plan.endUtc);
+          return NodeWxRow(
+            node: plan.nodes[i],
+            validUtc: t,
+            point: inWindow ? trip.pointFor(i) : null,
+            sharedWithPrev:
+                i > 0 &&
+                trip.bundle.nodeQueryIndex[i] ==
+                    trip.bundle.nodeQueryIndex[i - 1],
+          );
+        }(),
+    ];
+    final etaLabels = _usePlan
+        ? [
+            for (final t in plan.nodeTimesUtc)
+              '${t.toLocal().hour.toString().padLeft(2, '0')}:'
+                  '${t.toLocal().minute.toString().padLeft(2, '0')}',
+          ]
+        : null;
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -446,8 +478,36 @@ class _OfflineTripScreenState extends ConsumerState<OfflineTripScreen> {
               ),
             ],
           ),
+        if (rows.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _OfflineSummaryCard(
+            rows: rows,
+            tripMode: _usePlan,
+            settings: settings,
+          ),
+          const SizedBox(height: Space.md),
+          RidgeWeatherBand(
+            route: plan.route,
+            rows: rows,
+            selectedIndex: _selectedNode,
+            onTapNode: (i) => setState(() => _selectedNode = i),
+            etaLabels: etaLabels,
+          ),
+          const SizedBox(height: Space.md),
+          LayeringCard(rows: rows),
+          const SizedBox(height: Space.sm),
+        ],
         for (var i = 0; i < plan.nodes.length; i++)
           Card(
+            shape: _selectedNode == i
+                ? RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(Radii.md),
+                    side: BorderSide(
+                      color: Theme.of(context).colorScheme.primary,
+                      width: 1.5,
+                    ),
+                  )
+                : null,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -472,12 +532,33 @@ class _OfflineTripScreenState extends ConsumerState<OfflineTripScreen> {
                     WxVarGrid(wx: wx, settings: settings)
                   else
                     const Text(S.offlineHourMissing),
-                  if (trip.pointFor(i) case final point?)
+                  if (trip.pointFor(i) case final point?) ...[
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text(
+                        S.meteogramTitle,
+                        style: TextStyle(fontSize: 13),
+                      ),
+                      children: [
+                        NodeMeteogram(
+                          key: ValueKey(
+                            'off-mg-$i-${_usePlan ? plan.nodeTimesUtc[i] : selected}',
+                          ),
+                          point: point,
+                          arrivalUtc: _usePlan
+                              ? plan.nodeTimesUtc[i]
+                              : selected,
+                          settings: settings,
+                        ),
+                      ],
+                    ),
                     TextButton(
                       onPressed: () =>
                           _showProvenance(context, point.provenance),
                       child: const Text(S.offlineViewProvenance),
                     ),
+                  ],
                 ],
               ),
             ),
@@ -563,4 +644,115 @@ class _ErrorNotice extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _OfflineSummaryCard extends StatelessWidget {
+  const _OfflineSummaryCard({
+    required this.rows,
+    required this.tripMode,
+    required this.settings,
+  });
+
+  final List<NodeWxRow> rows;
+  final bool tripMode;
+  final AppSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = summarizeRows(rows);
+    final hints = [...computeHints(entries: rowsToEntries(rows))]
+      ..sort((a, b) => b.level.index.compareTo(a.level.index));
+    final top = hints.firstOrNull;
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final topColor = top == null
+        ? muted
+        : switch (top.level) {
+            HintLevel.warning => SemanticInk.danger(context),
+            HintLevel.caution => SemanticInk.caution(context),
+            HintLevel.info => SemanticInk.info(context),
+          };
+    Widget kv(String label, String value) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 11, color: muted)),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ],
+    );
+    final tempText =
+        '${summary.minTempC == null ? S.notProvided : Units.temp(summary.minTempC!, imperial: settings.imperial, digits: 0)}'
+        ' / '
+        '${summary.maxTempC == null ? S.notProvided : Units.temp(summary.maxTempC!, imperial: settings.imperial)}';
+    final gustText = summary.maxGustMs == null
+        ? S.notProvided
+        : Units.windMs(summary.maxGustMs!, unit: settings.windUnit);
+    final precipText = summary.totalPrecipMm == null
+        ? S.notProvided
+        : Units.precipMm(summary.totalPrecipMm!, imperial: settings.imperial);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              S.routeSummary,
+              style: theme.textTheme.labelMedium?.copyWith(color: muted),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              top == null
+                  ? S.noHintsTriggered
+                  : '${top.title}：${top.detail}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: topColor,
+                fontWeight: top == null ? FontWeight.w400 : FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (!summary.hasAnyData)
+              Text(
+                S.detailSummaryNoData(
+                  summary.nodesWithData,
+                  summary.totalNodes,
+                ),
+                style: const TextStyle(fontSize: 12, height: 1.5),
+              )
+            else
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+                  final columns = (constraints.maxWidth / (120 * scale))
+                      .floor()
+                      .clamp(1, 3);
+                  final width =
+                      (constraints.maxWidth - (columns - 1) * 12) / columns;
+                  final items = [
+                    kv(S.detailMinMaxTemp, tempText),
+                    kv(S.detailMaxGust, gustText),
+                    kv(
+                      tripMode ? S.detailTripPrecip : S.detailHourPrecip,
+                      precipText,
+                    ),
+                  ];
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 10,
+                    children: [
+                      for (final item in items)
+                        SizedBox(width: width, child: item),
+                    ],
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

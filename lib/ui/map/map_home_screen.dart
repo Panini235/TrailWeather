@@ -71,6 +71,7 @@ class _MapHomeScreenState extends ConsumerState<MapHomeScreen> {
   ParsedCoordinate? _coordinate;
   bool _locating = false;
   bool _autoLocateStarted = false;
+  bool _hintDismissed = false;
   LatLng? _weatherPoint;
   LocationFix? _myFix;
   DateTime? _myFixAtUtc;
@@ -145,6 +146,7 @@ class _MapHomeScreenState extends ConsumerState<MapHomeScreen> {
     // 点击线路时由 PolylineLayer 的命中通知器处理，不同时弹出点位天气。
     final hit = _hitNotifier.value;
     if (hit != null && hit.hitValues.isNotEmpty) return;
+    if (!_hintDismissed) setState(() => _hintDismissed = true);
     _selectWeatherPoint(
       _basemap.toBusiness(displayPoint),
       label: S.selectedPointWeather,
@@ -677,13 +679,32 @@ class _MapHomeScreenState extends ConsumerState<MapHomeScreen> {
     final terrain = terrainLayerFor(ref, basemap);
     final contoursOn = ref.watch(settingsProvider).terrainContours;
 
+    final favs = ref.read(favoritesProvider);
+    var startCenter = _initialCenter;
+    if (favs.isNotEmpty) {
+      final pts = favs.last.flatPoints;
+      if (pts.isNotEmpty) {
+        var minLat = pts.first.latitude, maxLat = minLat;
+        var minLon = pts.first.longitude, maxLon = minLon;
+        for (final p in pts) {
+          if (p.latitude < minLat) minLat = p.latitude;
+          if (p.latitude > maxLat) maxLat = p.latitude;
+          if (p.longitude < minLon) minLon = p.longitude;
+          if (p.longitude > maxLon) maxLon = p.longitude;
+        }
+        startCenter = basemap.toDisplay(
+          LatLng((minLat + maxLat) / 2, (minLon + maxLon) / 2),
+        );
+      }
+    }
+
     return Scaffold(
       body: Stack(
         children: [
           FlutterMap(
             mapController: _mapController,
             options: MapOptions(
-              initialCenter: _initialCenter,
+              initialCenter: startCenter,
               initialZoom: _initialZoom,
               minZoom: 3,
               maxZoom: 18,
@@ -798,7 +819,7 @@ class _MapHomeScreenState extends ConsumerState<MapHomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildSearchBar(),
-                  if (_searchQuery.isEmpty)
+                  if (_searchQuery.isEmpty && !_hintDismissed)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Align(
@@ -807,20 +828,40 @@ class _MapHomeScreenState extends ConsumerState<MapHomeScreen> {
                           color: Theme.of(context).colorScheme.surface
                               .withValues(alpha: 0.86),
                           borderRadius: BorderRadius.circular(8),
-                          child: const Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 5,
-                            ),
-                            child: Text(
-                              S.tapMapWeatherHint,
-                              style: TextStyle(fontSize: 11),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(9, 4, 4, 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Flexible(
+                                  child: Text(
+                                    S.tapMapWeatherHint,
+                                    style: TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () =>
+                                      setState(() => _hintDismissed = true),
+                                  child: Tooltip(
+                                    message: S.dismissHint,
+                                    child: Icon(
+                                      Icons.close,
+                                      size: 14,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
                     )
-                  else
+                  else if (_searchQuery.isNotEmpty)
                     HybridRouteSearchResults(
                       query: _searchQuery,
                       routes: _routeMatches,
@@ -944,6 +985,7 @@ class _MapHomeScreenState extends ConsumerState<MapHomeScreen> {
   }
 
   void _showRouteList(List<HikingRoute> visible) {
+    final imperial = ref.read(settingsProvider).imperial;
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -974,8 +1016,8 @@ class _MapHomeScreenState extends ConsumerState<MapHomeScreen> {
                 children: [Text(r.name), if (r.isDemo) const DemoBadge()],
               ),
               subtitle: Text(
-                '${(r.totalDistanceM / 1000).toStringAsFixed(1)} km · '
-                '${r.totalAscentM == null ? S.unknown : '↑${(r.totalAscentM! / 1000).toStringAsFixed(2)} km'} · '
+                '${Units.distanceKm(r.totalDistanceM / 1000, imperial: imperial)} · '
+                '${r.totalAscentM == null ? S.unknown : '↑${Units.elevationM(r.totalAscentM!, imperial: imperial)}'} · '
                 '${routeOriginLabel(r.origin)}',
                 style: const TextStyle(fontSize: 12),
               ),
@@ -1024,6 +1066,7 @@ class _SelectedRouteCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final favs = ref.watch(favoritesProvider);
+    final imperial = ref.watch(settingsProvider).imperial;
     final isFav = favs.any((r) => r.id == route.id);
     return SafeArea(
       child: Card(
@@ -1061,8 +1104,8 @@ class _SelectedRouteCard extends ConsumerWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                '${S.distanceLabel}：${(route.totalDistanceM / 1000).toStringAsFixed(1)} km　'
-                '${S.ascentLabel}：${route.totalAscentM == null ? S.unknown : '${(route.totalAscentM! / 1000).toStringAsFixed(2)} km'}',
+                '${S.distanceLabel}：${Units.distanceKm(route.totalDistanceM / 1000, imperial: imperial)}　'
+                '${S.ascentLabel}：${route.totalAscentM == null ? S.unknown : Units.elevationM(route.totalAscentM!, imperial: imperial)}',
                 style: const TextStyle(fontSize: 13),
               ),
               const SizedBox(height: 4),

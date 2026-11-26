@@ -14,6 +14,8 @@ import 'package:trailweather/data/offline/offline_store_prefs.dart';
 import 'package:trailweather/data/offline/offline_trip.dart';
 import 'package:trailweather/data/settings/settings_repository.dart';
 import 'package:trailweather/data/weather/weather_repository.dart';
+import 'package:trailweather/ui/detail/layering_card.dart';
+import 'package:trailweather/ui/detail/ridge_band.dart';
 import 'package:trailweather/ui/offline/offline_screens.dart';
 import 'package:trailweather/ui/strings.dart';
 
@@ -99,15 +101,31 @@ void main() {
       // now=01:00，向前一小时选择已知缺口 00:00。
       await tester.tap(find.byTooltip('前一小时'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('此来源未提供该时次预报，不能判断天气。').first,
-        250,
-      );
+      for (
+        var i = 0;
+        i < 20 &&
+            find.text('此来源未提供该时次预报，不能判断天气。').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.drag(find.byType(ListView).first, const Offset(0, -250));
+        await tester.pumpAndSettle();
+      }
       expect(find.text('此来源未提供该时次预报，不能判断天气。'), findsWidgets);
       await tester.scrollUntilVisible(find.byTooltip('后一小时'), -250);
       await tester.tap(find.byTooltip('后一小时'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text(S.notProvided).first, 250);
+      await tester.scrollUntilVisible(find.byType(RidgeWeatherBand), 250);
+      expect(find.byType(RidgeWeatherBand), findsOneWidget);
+      await tester.scrollUntilVisible(find.byType(LayeringCard), 250);
+      expect(find.byType(LayeringCard), findsOneWidget);
+      for (
+        var i = 0;
+        i < 20 && find.text(S.notProvided).evaluate().isEmpty;
+        i++
+      ) {
+        await tester.drag(find.byType(ListView).first, const Offset(0, -250));
+        await tester.pumpAndSettle();
+      }
       expect(find.text(S.notProvided), findsWidgets);
       expect(find.byType(FlutterMap), findsNothing);
       expect(source.calls, 1);

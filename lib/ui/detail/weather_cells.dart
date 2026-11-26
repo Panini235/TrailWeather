@@ -223,11 +223,11 @@ class WxVarGrid extends StatelessWidget {
     WxVar.windSpeed ||
     WxVar.windGust => Units.windMs(x, unit: settings.windUnit),
     WxVar.windDir => Units.windDirectionLabel(x),
-    WxVar.visibility => '${(x / 1000).toStringAsFixed(x < 10000 ? 1 : 0)} km',
+    WxVar.visibility => Units.distanceKm(x / 1000, imperial: settings.imperial),
     WxVar.pressure => '${x.toStringAsFixed(0)} hPa',
-    WxVar.snowfall => '${x.toStringAsFixed(1)} cm/h',
-    WxVar.snowDepth => '${(x * 100).round()} cm',
-    WxVar.freezingLevel => '${x.toStringAsFixed(0)} m',
+    WxVar.snowfall => Units.snowfallCmPerH(x, imperial: settings.imperial),
+    WxVar.snowDepth => Units.snowDepthM(x, imperial: settings.imperial),
+    WxVar.freezingLevel => Units.elevationM(x, imperial: settings.imperial),
     WxVar.uvIndex => '${x.round()} ${uvLevelLabel(uvLevelOf(x))}',
     WxVar.uvIndexClearSky => '${x.round()}',
     WxVar.cape => '${x.round()} J/kg',
@@ -435,39 +435,50 @@ class KeyWeatherValues extends StatelessWidget {
           Text(sub, style: TextStyle(fontSize: 11, color: muted)),
       ],
     );
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      childAspectRatio: 2.4,
-      children: [
-        cell(
-          S.cellsTempFeels,
-          t == null && a == null ? S.notProvided : '${temp(t)} / ${temp(a)}',
-        ),
-        cell(
-          WxVar.windGust.label,
-          gust == null
-              ? S.notProvided
-              : Units.windMs(gust, unit: settings.windUnit),
-          wind == null
-              ? null
-              : S.cellsSustained(Units.windMs(wind, unit: settings.windUnit)),
-        ),
-        cell(
-          WxVar.precip.label,
-          p == null
-              ? S.notProvided
-              : Units.precipMm(p, imperial: settings.imperial),
-          pp == null
-              ? null
-              // 概率高而量为 0：两者来自不同模型（Open-Meteo 概率来自集合预报）。
-              : (pp >= 50 && (p ?? 0) < 0.1)
-              ? S.cellsProbWithNote(pp.toStringAsFixed(0))
-              : S.cellsProb(pp.toStringAsFixed(0)),
-        ),
-        cell(S.phenomenonLabel, phen?.label ?? S.notProvided),
-      ],
+    final items = [
+      cell(
+        S.cellsTempFeels,
+        t == null && a == null ? S.notProvided : '${temp(t)} / ${temp(a)}',
+      ),
+      cell(
+        WxVar.windGust.label,
+        gust == null
+            ? S.notProvided
+            : Units.windMs(gust, unit: settings.windUnit),
+        wind == null
+            ? null
+            : S.cellsSustained(Units.windMs(wind, unit: settings.windUnit)),
+      ),
+      cell(
+        WxVar.precip.label,
+        p == null
+            ? S.notProvided
+            : Units.precipMm(p, imperial: settings.imperial),
+        pp == null
+            ? null
+            // 概率高而量为 0：两者来自不同模型（Open-Meteo 概率来自集合预报）。
+            : (pp >= 50 && (p ?? 0) < 0.1)
+            ? S.cellsProbWithNote(pp.toStringAsFixed(0))
+            : S.cellsProb(pp.toStringAsFixed(0)),
+      ),
+      cell(S.phenomenonLabel, phen?.label ?? S.notProvided),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final columns = (constraints.maxWidth / (155 * scale)).floor().clamp(
+          1,
+          2,
+        );
+        final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final item in items) SizedBox(width: width, child: item),
+          ],
+        );
+      },
     );
   }
 }

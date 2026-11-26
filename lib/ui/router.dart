@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../data/routes/route_models.dart';
 import 'detail/route_detail_screen.dart';
 import 'departure/departure_screen.dart';
 import 'import/import_screen.dart';
@@ -84,7 +85,11 @@ GoRouter buildRouter() => GoRouter(
     GoRoute(path: '/planet', redirect: (context, state) => '/'),
     GoRoute(
       path: '/planner',
-      builder: (context, state) => const RoutePlannerScreen(),
+      builder: (context, state) => RoutePlannerScreen(
+        initialRoute: state.extra is HikingRoute
+            ? state.extra! as HikingRoute
+            : null,
+      ),
     ),
     GoRoute(
       path: '/onboarding',

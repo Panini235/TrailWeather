@@ -3,6 +3,7 @@ import 'dart:ui' show PathMetric;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/units.dart';
 import '../../data/settings/settings_repository.dart';
 import '../../data/weather/layering.dart';
 import '../motion.dart';
@@ -103,9 +104,12 @@ class _LayeringCardState extends ConsumerState<LayeringCard> {
                 for (final s in LayerScene.values)
                   ButtonSegment(
                     value: s,
-                    label: Text(
-                      '${layerSceneLabel(s)} ${plan.feels[s]!.round()}°',
-                      style: const TextStyle(fontSize: 13),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '${layerSceneLabel(s)} ${settings.imperial ? Units.temp(plan.feels[s]!, imperial: true) : '${plan.feels[s]!.round() == 0 ? 0 : plan.feels[s]!.round()}°'}',
+                        style: const TextStyle(fontSize: 13),
+                      ),
                     ),
                   ),
               ],
